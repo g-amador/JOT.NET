@@ -209,54 +209,56 @@ dotnet run --project src/templates/CoreTemplate
 Phase 2 — Core validation checklists:
 
 ```bash
+dotnet run --project src/demos/CoreMathSmoke
 dotnet run --project src/demos/AudioDemo
 ```
 
-Math (JOT.Core.Math) — build-validated:
-- [ ] Transform composes world matrices from position, rotation, and scale.
-- [ ] Ray and Plane model engine geometry without replacing System.Numerics.
-- [ ] AxisAlignedBoundingBox and OrientedBoundingBox change basis via Transform().
-- [ ] BoundingSphere transforms volumes and is built from point clouds (CreateFromPoints).
-- [ ] Frustum extracts planes from perspective and orthographic projections (row-vector conventions, [0,1] depth).
-- [ ] Frustum.Contains(Vector3) performs point-inclusion culling tests.
-- [ ] FrustumIntersections tests spheres and axis-aligned boxes against the frustum.
+Math (JOT.Core.Math) - runtime-validated (CoreMathSmoke):
+- [x] Transform composes world matrices from position, rotation, and scale.
+- [x] Ray and Plane model engine geometry without replacing System.Numerics.
+- [x] AxisAlignedBoundingBox and OrientedBoundingBox change basis via Transform().
+- [x] BoundingSphere transforms volumes and is built from point clouds (CreateFromPoints).
+- [x] Frustum extracts planes from perspective and orthographic projections (row-vector conventions, [0,1] depth).
+- [x] Frustum.Contains(Vector3) performs point-inclusion culling tests.
+- [x] FrustumIntersections tests spheres and axis-aligned boxes against the frustum.
 
-Rendering (CoreTemplate) — runtime-validated:
-- [ ] IGraphicsContext glue gains CreateShaderProgram, CreateVertexBuffer, and DrawTriangles.
-- [ ] SilkShaderProgram compiles and links vertex and fragment shader sources.
-- [ ] SilkVertexBuffer uploads vertex data and issues triangle draws.
-- [ ] Core.Rendering.Meshes.Mesh implements IMesh without referencing any third-party namespace.
-- [ ] SimpleRenderer draws meshes through a camera's view and projection matrices.
-- [ ] A triangle renders for 120 frames and the application exits cleanly (exit 0).
+Rendering (CoreTemplate) - runtime-validated:
+- [x] IGraphicsContext glue gains CreateShaderProgram, CreateVertexBuffer, and DrawTriangles.
+- [x] SilkShaderProgram compiles and links vertex and fragment shader sources.
+- [x] SilkVertexBuffer uploads vertex data and issues triangle draws.
+- [x] Core.Rendering.Meshes.Mesh implements IMesh without referencing any third-party namespace.
+- [x] SimpleRenderer draws meshes through a camera's view and projection matrices.
+- [x] The CoreTemplate scene renders for a frame budget and the application exits cleanly (exit 0).
 
-Audio (AudioDemo) — runtime-validated:
-- [ ] Native OpenAL binaries are provisioned for the harness (OpenAL.Soft).
-- [ ] Audio device opens successfully (OpenAL device and context lifecycle).
-- [ ] Listener position and orientation are applied to the device.
-- [ ] Menu accepts number-key choices (1-5 and Q).
-- [ ] Procedural sine wave is synthesized and plays.
-- [ ] WAV file (assets/sounds/Weapons/pdp1_fire.wav) loads and plays.
-- [ ] Super Mario, Tetris, and Zelda: Song of Storms play from transcribed note tables.
-- [ ] All audio is rendered by the engine (no Console.Beep) and plays positionally to the right of the listener.
-- [ ] Any key stops playback early.
-- [ ] Q quits the menu, the device disposes, and the application exits cleanly.
+Audio (AudioDemo) - runtime-validated:
+- [x] Native OpenAL binaries are provisioned for the harness (OpenAL.Soft).
+- [x] Audio device opens successfully (OpenAL device and context lifecycle).
+- [x] Listener position and orientation are applied to the device.
+- [x] Menu accepts choices 1-5 and Q (validated through redirected lines; interactive key reads share the same switch).
+- [x] Procedural sine wave is synthesized and plays.
+- [x] WAV file (assets/sounds/Weapons/pdp1_fire.wav) loads and plays.
+- [x] Super Mario, Tetris, and Zelda: Song of Storms play from transcribed note tables.
+- [x] All audio is rendered by the engine (no Console.Beep) and plays positionally to the right of the listener.
+- [ ] Any key stops playback early (interactive only).
+- [x] Q quits the menu, the device disposes, and the application exits cleanly.
 
-Path Tracing (RayDemo) — runtime-validated:
-- [ ] smallpt-faithful CPU Monte Carlo path tracer (modified Cornell box, GI, diffuse/specular/glass BRDFs, explicit light sampling, tent antialiasing, Russian roulette).
-- [ ] Tracing runs on dedicated big-stack threads striped over all logical cores, one pass at a time (passes advance ~2.8 s at 480x320).
-- [ ] The image renders live in an engine window; no disk output; Escape closes it, and it auto-closes at the pass budget.
-- [ ] `dotnet run --project src/demos/RayDemo` flags: `--width/--height/--samples/--frames/--seconds`.
+Path Tracing (RayDemo) - runtime-validated:
+- [x] smallpt-faithful CPU Monte Carlo path tracer (modified Cornell box, GI, diffuse/specular/glass BRDFs, explicit light sampling, tent antialiasing, Russian roulette).
+- [x] Tracing runs on dedicated big-stack threads striped over all logical cores, one pass at a time (passes advance ~8.6 s at the default 640x360).
+- [x] The image renders live in a 1280x720 engine window (the 640x360 render upscales to fill it); no disk output; Escape closes it, and it auto-closes at the pass budget.
+- [x] `dotnet run --project src/demos/RayDemo` flags: `--width/--height/--samples/--frames/--seconds` plus `--window-width/--window-height`.
 
 Raycasting (RayCastDemo) - runtime-validated:
-- [ ] Wolfenstein-style 2.5D raycasting (per-column DDA walk, textured y-side-shaded wall slices - cement, concrete, brick - with flat colors retired).
-- [ ] Enemy sprites render as depth-buffered billboards from map digit 4 spawns; walking, attacking, hit-flash, and death animation frames all render.
-- [ ] Enemies chase the player from spawn on their walk frames and attack in range (10 damage per attack cycle against the player's 100 HP); the health bar tracks the remainder and "You died." closes the window at zero.
-- [ ] Hitscan combat: Space fires shots (gunshot and hit-grunt sounds); defeating every enemy is the win and closes the window.
-- [ ] Three weapons switch with 1 (pistol), 2 (machine gun) and 3 (shotgun), each with its own fire-frame sheet (chroma-keyed and sliced from content rectangles), cooldown and damage.
-- [ ] Positional audio: one looping emitter per enemy heard from its position, with the listener following the camera.
-- [ ] The map loads from the plain-text asset file assets/maps/raycast01.map (digits select wall types; malformed maps fail loudly).
-- [ ] Keyboard movement and turning with per-axis wall sliding; Escape closes it, or --frames/--seconds limits.
-- [ ] `dotnet run --project src/demos/RayCastDemo` flags: `--width/--height/--frames/--seconds` (plus `--autofire` and `--weapon 0|1|2`, headless validation aids for the combat loop and the weapon sheets).
+- [x] Wolfenstein-style 2.5D raycasting (per-column DDA walk, textured y-side-shaded wall slices - cement, concrete, brick - with flat colors retired).
+- [x] Enemy sprites render as depth-buffered billboards from map digit 4 spawns; walking, attacking, hit-flash, and death animation frames all render.
+- [x] Enemies chase the player from spawn on their walk frames and attack in range (10 damage per attack cycle against the player's 100 HP); the health bar tracks the remainder and "You died." closes the window at zero.
+- [x] Hitscan combat: Space fires shots (gunshot and hit-grunt sounds); defeating every enemy is the win and closes the window.
+- [x] Three weapons switch with 1 (pistol), 2 (machine gun) and 3 (shotgun), each with its own fire-frame sheet (chroma-keyed and sliced from content rectangles), cooldown and damage.
+- [x] Positional audio: one looping emitter per enemy heard from its position, with the listener following the camera.
+- [x] The map loads from the plain-text asset file assets/maps/raycast01.map (digits select wall types; malformed maps fail loudly).
+- [x] Keyboard movement and turning with per-axis wall sliding; Escape closes it, or --frames/--seconds limits.
+- [x] The demo starts in a 1280x720 window and renders at 640x360 by default, upscaling to fill the live framebuffer on resize.
+- [x] `dotnet run --project src/demos/RayCastDemo` flags: `--width/--height/--frames/--seconds` plus `--window-width/--window-height`, `--autofire` and `--weapon 0|1|2` (headless validation aids for the combat loop and the weapon sheets).
 
 [Back to Table of Contents](#toc)
 

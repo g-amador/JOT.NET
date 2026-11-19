@@ -26,4 +26,13 @@ public sealed class SilkInputContext : IInputContext
 
         Keyboard = new SilkKeyboard(keyboard);
     }
+
+    /// <summary>
+    /// Captures the keyboard state at the end of a frame so the next
+    /// frame can report key-down transitions.
+    /// </summary>
+    internal void CaptureFrameState()
+    {
+        ((SilkKeyboard)Keyboard).CaptureFrameState();
+    }
 }

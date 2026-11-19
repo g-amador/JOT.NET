@@ -32,7 +32,10 @@
 // Display reuses the proven RayDemo path: a SilkWindow with a
 // fullscreen quad textured from the CPU-side RGBA framebuffer; the GL
 // texture only carries finished frames, it is never sampled for the
-// wall lookups.
+// wall lookups. The window starts at the Core Template size
+// (1280x720) while the raycaster renders at 640x360 by default; the
+// quad upscales to the live framebuffer and the viewport follows
+// window resizes, so maximizing fills the display.
 //
 // The window closes on Escape, after --frames display passes, or
 // after --seconds. The one-level 2.5D FPS demo (Step R2 lineage) is
@@ -69,11 +72,18 @@ using JOT.Infrastructure.Silk.Input;
 using JOT.Infrastructure.Silk.Windowing;
 using System.Numerics;
 
-// Render configuration; overridable through the command line.
+// Render configuration; overridable through the command line. The
+// window starts at the Core Template size (1280x720); the raycaster
+// renders at a smaller resolution and the display quad upscales it to
+// fill the framebuffer.
 
-var width = 480;
+var width = 640;
 
-var height = 320;
+var height = 360;
+
+var windowWidth = 1280;
+
+var windowHeight = 720;
 
 var frameLimit = -1;
 
@@ -92,6 +102,14 @@ for (var i = 0; i < args.Length - 1; ++i)
     else if (args[i] == "--height")
     {
         height = int.Parse(args[i + 1]);
+    }
+    else if (args[i] == "--window-width")
+    {
+        windowWidth = int.Parse(args[i + 1]);
+    }
+    else if (args[i] == "--window-height")
+    {
+        windowHeight = int.Parse(args[i + 1]);
     }
     else if (args[i] == "--frames")
     {
@@ -113,7 +131,14 @@ if (width <= 0 || height <= 0)
         $"Invalid render resolution: {width}x{height}.");
 }
 
-Console.WriteLine($"Raycasting {width}x{height}.");
+if (windowWidth <= 0 || windowHeight <= 0)
+{
+    throw new ArgumentException(
+        $"Invalid window size: {windowWidth}x{windowHeight}.");
+}
+
+Console.WriteLine(
+    $"Raycasting {width}x{height} in a {windowWidth}x{windowHeight} window.");
 
 // The map asset: located by walking up from the build output so the
 // harness runs from any working directory (the convention shared
@@ -1057,8 +1082,8 @@ var depthBuffer = new double[width];
 
 var window = new SilkWindow(
     "JOT.NET RayCastDemo — 2.5D raycasting",
-    width,
-    height);
+    windowWidth,
+    windowHeight);
 
 const string DisplayVertexShaderSource = """
     #version 330 core
@@ -2101,15 +2126,15 @@ window.Run((currentWindow, deltaTime) =>
 
     var previousWeapon = selectedWeapon;
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Number1))
+    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.Number1))
     {
         selectedWeapon = 0;
     }
-    else if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Number2))
+    else if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.Number2))
     {
         selectedWeapon = 1;
     }
-    else if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Number3))
+    else if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.Number3))
     {
         selectedWeapon = 2;
     }
@@ -2236,6 +2261,13 @@ window.Run((currentWindow, deltaTime) =>
     displayProgram.SetUniform("uTexture", 0);
 
     displayTexture.Bind(0);
+
+    // The quad covers clip space, so matching the viewport to the live
+    // framebuffer makes a resized or maximized window fill completely.
+
+    currentWindow.Graphics.SetViewport(
+        currentWindow.Width,
+        currentWindow.Height);
 
     currentWindow.Graphics.DrawTriangles(quadBuffer!);
 

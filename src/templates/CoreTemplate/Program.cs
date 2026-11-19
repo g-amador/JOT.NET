@@ -197,11 +197,14 @@ const string HudFragmentShaderSource = """
     }
     """;
 
-// Generated HUD font: a 5x7 pixel bitmap per glyph, packed into
-// padded 7x9 atlas cells so the linear texture filter never crosses
-// into a neighboring glyph. Cell 0 holds the translucent HUD bar
-// texel sampled by the bar quad; glyph cells start at index 1.
-// Characters outside the atlas fail loudly, matching the asset rules.
+// Generated HUD font: a 5x7 pixel bitmap per glyph with a one-pixel
+// dark outline, packed into 7x9 atlas cells so the linear texture
+// filter never crosses into a neighboring glyph and the text stays
+// legible over bright sky or ground. Cell 0 holds the translucent
+// HUD bar texel sampled by the bar quad; glyph cells start at index
+// 1. Characters outside the atlas fail loudly, matching the asset
+// rules. The glyphs are warm white against the dark bar so they read
+// on both the bright sky and the shadowed grass.
 
 const string HudCharset = "089ACEFIKMNORSTUWXY|";
 
@@ -239,8 +242,8 @@ static (char Name, string[] Rows)[] GetHudGlyphPatterns()
 }
 
 // Builds the RGBA atlas pixels at the fixed grid size; the bar texel
-// (a translucent dark blue) occupies cell 0 and glyph pixels are pure
-// white over a fully transparent background.
+// (a translucent dark navy) occupies cell 0, glyph pixels are warm
+// white and every glyph carries a dark one-pixel outline.
 
 byte[] BuildHudAtlasPixels(
     IReadOnlyDictionary<char, int> cellsByCharacter,
@@ -262,10 +265,10 @@ byte[] BuildHudAtlasPixels(
         atlasWidth,
         HudCellWidth / 2,
         HudCellHeight / 2,
-        24,
-        34,
-        64,
-        175);
+        12,
+        18,
+        36,
+        210);
 
     for (var i = 0; i < patterns.Length; ++i)
     {
@@ -274,20 +277,73 @@ byte[] BuildHudAtlasPixels(
         var cellX = (glyphCell % HudAtlasColumns) * HudCellWidth;
         var cellY = glyphCell / HudAtlasColumns * HudCellHeight;
 
-        for (var row = 0; row < patterns[i].Rows.Length; ++row)
+        var rows = patterns[i].Rows;
+
+        // Outline pass: every empty texel touching a '#' eight-neighbour
+        // becomes dark, so the glyph keeps its shape against bright sky.
+        for (var row = 0; row < rows.Length; ++row)
         {
-            for (var column = 0; column < patterns[i].Rows[row].Length; ++column)
+            for (var column = 0; column < rows[row].Length; ++column)
             {
-                if (patterns[i].Rows[row][column] == '#')
+                if (rows[row][column] == '#')
+                {
+                    continue;
+                }
+
+                var touchesGlyph = false;
+
+                for (var dy = -1; dy <= 1 && !touchesGlyph; ++dy)
+                {
+                    for (var dx = -1; dx <= 1; ++dx)
+                    {
+                        var neighbourRow = row + dy;
+
+                        var neighbourColumn = column + dx;
+
+                        if (neighbourRow >= 0
+                            && neighbourRow < rows.Length
+                            && neighbourColumn >= 0
+                            && neighbourColumn < rows[neighbourRow].Length
+                            && rows[neighbourRow][neighbourColumn] == '#')
+                        {
+                            touchesGlyph = true;
+
+                            break;
+                        }
+                    }
+                }
+
+                if (touchesGlyph)
                 {
                     SetHudTexel(
                         pixels,
                         atlasWidth,
                         cellX + 1 + column,
                         cellY + 1 + row,
-                        byte.MaxValue,
-                        byte.MaxValue,
-                        byte.MaxValue,
+                        10,
+                        14,
+                        28,
+                        byte.MaxValue);
+                }
+            }
+        }
+
+        // Glyph pass: warm white over the outline.
+
+        for (var row = 0; row < rows.Length; ++row)
+        {
+            for (var column = 0; column < rows[row].Length; ++column)
+            {
+                if (rows[row][column] == '#')
+                {
+                    SetHudTexel(
+                        pixels,
+                        atlasWidth,
+                        cellX + 1 + column,
+                        cellY + 1 + row,
+                        255,
+                        236,
+                        190,
                         byte.MaxValue);
                 }
             }
@@ -317,32 +373,61 @@ void SetHudTexel(
 
 // Bakes the HUD help line into a clip-space quad per glyph on the
 // fixed interleaved vertex layout. Positions resolve against the
-// 1280x720 backbuffer: x maps to [-1, 1] left to right and y to
-// [1, -1] top to bottom. Unknown characters fail loudly.
+// current framebuffer, so the HUD scales with the window instead of
+// stretching: text pixels multiply a uniform scale derived from the
+// smaller of width/1280 and height/720. Unknown characters fail
+// loudly.
 
 const string HudHelpText = "8 TEXTURES | 9 WIREFRAME | 0 CONTAINERS | S SKY | C CAMERA";
 
-const float HudTextPixelX = 12.0f;
+const float HudDesignWidth = 1280.0f;
 
-const float HudTextPixelY = 692.0f;
+const float HudDesignHeight = 720.0f;
 
-const float HudGlyphPixelScale = 2.0f;
+const float HudBaseGlyphPixelScale = 3.0f;
 
-float HudClipX(float pixelX)
+float HudScale(
+    float viewportWidth,
+    float viewportHeight)
 {
-    return pixelX / 640.0f - 1.0f;
+    return MathF.Max(
+        0.1f,
+        MathF.Min(
+            viewportWidth / HudDesignWidth,
+            viewportHeight / HudDesignHeight));
 }
 
-float HudClipY(float pixelY)
+float HudClipX(
+    float pixelX,
+    float viewportWidth)
 {
-    return 1.0f - pixelY / 360.0f;
+    return pixelX / (viewportWidth * 0.5f) - 1.0f;
+}
+
+float HudClipY(
+    float pixelY,
+    float viewportHeight)
+{
+    return 1.0f - pixelY / (viewportHeight * 0.5f);
 }
 
 float[] BuildHudTextVertices(
     string text,
-    IReadOnlyDictionary<char, int> cellsByCharacter)
+    IReadOnlyDictionary<char, int> cellsByCharacter,
+    float viewportWidth,
+    float viewportHeight)
 {
     const int stride = Mesh.ComponentsPerVertex;
+
+    var scale = HudScale(viewportWidth, viewportHeight);
+
+    var glyphPixelScale = HudBaseGlyphPixelScale * scale;
+
+    var glyphAdvance = HudCellWidth * glyphPixelScale;
+
+    var textPixelX = 12.0f * scale;
+
+    var textPixelY = viewportHeight - 36.0f * scale;
 
     var glyphCount = 0;
 
@@ -365,15 +450,13 @@ float[] BuildHudTextVertices(
 
     var write = 0;
 
-    var penX = HudTextPixelX;
-
-    var glyphPixelAdvance = 6.0f * HudGlyphPixelScale;
+    var penX = textPixelX;
 
     for (var i = 0; i < text.Length; ++i)
     {
         if (text[i] == ' ')
         {
-            penX += glyphPixelAdvance;
+            penX += glyphAdvance;
 
             continue;
         }
@@ -383,23 +466,26 @@ float[] BuildHudTextVertices(
         var column = cell % HudAtlasColumns;
         var row = cell / HudAtlasColumns;
 
-        // Sample texel-center to texel-center: the glyph pattern rows
-        // run one texel inside the padded cell, so the outermost glyph
-        // texels must not half-blend with the transparent padding.
+        // Sample the whole padded cell (glyph plus outline), texel
+        // center to texel center, so the outline is drawn but linear
+        // filtering never reaches a neighbor cell.
 
-        var u0 = (column * HudCellWidth + 1.5f) / (HudAtlasColumns * HudCellWidth);
-        var u1 = (column * HudCellWidth + 5.5f)
+        var u0 = (column * HudCellWidth + 0.5f)
             / (HudAtlasColumns * HudCellWidth);
-        var v0 = (row * HudCellHeight + 1.5f)
+        var u1 = (column * HudCellWidth + HudCellWidth - 0.5f)
+            / (HudAtlasColumns * HudCellWidth);
+        var v0 = (row * HudCellHeight + 0.5f)
             / (HudAtlasRows() * HudCellHeight);
-        var v1 = (row * HudCellHeight + 7.5f)
+        var v1 = (row * HudCellHeight + HudCellHeight - 0.5f)
             / (HudAtlasRows() * HudCellHeight);
 
-        var x0 = HudClipX(penX);
-        var x1 = HudClipX(penX + 5.0f * HudGlyphPixelScale);
+        var x0 = HudClipX(penX, viewportWidth);
+        var x1 = HudClipX(penX + glyphAdvance, viewportWidth);
 
-        var y0 = HudClipY(HudTextPixelY);
-        var y1 = HudClipY(HudTextPixelY + 7.0f * HudGlyphPixelScale);
+        var y0 = HudClipY(textPixelY, viewportHeight);
+        var y1 = HudClipY(
+            textPixelY + HudCellHeight * glyphPixelScale,
+            viewportHeight);
 
         // Two triangles covering the glyph quad, corners ordered
         // counter-clockwise, each vertex position, color, normal, uv.
@@ -439,7 +525,7 @@ float[] BuildHudTextVertices(
             write += stride;
         }
 
-        penX += glyphPixelAdvance;
+        penX += glyphAdvance;
     }
 
     if (write != vertices.Length)
@@ -454,25 +540,37 @@ float[] BuildHudTextVertices(
 // Bakes the translucent HUD bar quad that sits behind the help text.
 
 float[] BuildHudBarVertices(
-    string text)
+    string text,
+    float viewportWidth,
+    float viewportHeight)
 {
     const int stride = Mesh.ComponentsPerVertex;
 
-    var barPixelX = HudTextPixelX - 4.0f;
-    var barPixelWidth = text.Length * 6.0f * HudGlyphPixelScale + 2.0f;
-    var barPixelY = HudTextPixelY - 3.0f;
-    var barPixelHeight = 7.0f * HudGlyphPixelScale + 4.0f;
+    var scale = HudScale(viewportWidth, viewportHeight);
+
+    var glyphPixelScale = HudBaseGlyphPixelScale * scale;
+
+    var glyphAdvance = HudCellWidth * glyphPixelScale;
+
+    var textPixelX = 12.0f * scale;
+
+    var textPixelY = viewportHeight - 36.0f * scale;
+
+    var barPixelX = textPixelX - 6.0f * scale;
+    var barPixelWidth = text.Length * glyphAdvance + 12.0f * scale;
+    var barPixelY = textPixelY - 4.0f * scale;
+    var barPixelHeight = HudCellHeight * glyphPixelScale + 8.0f * scale;
 
     // The bar quad samples the dedicated bar texel in cell 0.
 
     var u = HudBarCellU();
     var v = HudBarCellV();
 
-    var x0 = HudClipX(barPixelX);
-    var x1 = HudClipX(barPixelX + barPixelWidth);
+    var x0 = HudClipX(barPixelX, viewportWidth);
+    var x1 = HudClipX(barPixelX + barPixelWidth, viewportWidth);
 
-    var y0 = HudClipY(barPixelY);
-    var y1 = HudClipY(barPixelY + barPixelHeight);
+    var y0 = HudClipY(barPixelY, viewportHeight);
+    var y1 = HudClipY(barPixelY + barPixelHeight, viewportHeight);
 
     var vertices = new float[6 * stride];
 
@@ -948,16 +1046,25 @@ window.Run((currentWindow, deltaTime) =>
             HudFragmentShaderSource);
 
         hudBarBuffer = renderer.CreateVertexBuffer(
-            new Mesh("hud bar", BuildHudBarVertices(HudHelpText)));
+            new Mesh(
+                "hud bar",
+                BuildHudBarVertices(
+                    HudHelpText,
+                    HudDesignWidth,
+                    HudDesignHeight)));
 
         hudTextBuffer = renderer.CreateVertexBuffer(
             new Mesh(
                 "hud text",
                 BuildHudTextVertices(
                     HudHelpText,
-                    hudCellsByCharacter)));
+                    hudCellsByCharacter,
+                    HudDesignWidth,
+                    HudDesignHeight)));
 
-        renderer.SetViewport(1280, 720);
+        renderer.SetViewport(
+            currentWindow.Width,
+            currentWindow.Height);
 
         var texturesByPath = new Dictionary<string, ITexture2D>();
 
@@ -1291,7 +1398,7 @@ window.Run((currentWindow, deltaTime) =>
 
     // Cycle the sky mode on the S key.
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.S))
+    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.S))
     {
         skyMode = skyMode switch
         {
@@ -1305,7 +1412,7 @@ window.Run((currentWindow, deltaTime) =>
 
     // Cycle the active camera view on the C key.
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.C))
+    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.C))
     {
         activeCameraIndex = (activeCameraIndex + 1) % cameras.Count;
 
@@ -1314,7 +1421,37 @@ window.Run((currentWindow, deltaTime) =>
     }
 
     // The active camera drives the view: composite matrices and the
-    // audio listener follow it every frame.
+    // audio listener follow it every frame. The framebuffer viewport
+    // and every camera's aspect ratio track the live window size, so
+    // resizing or maximizing fills the whole display.
+
+    var framebufferWidth = currentWindow.Width;
+
+    var framebufferHeight = currentWindow.Height;
+
+    renderer!.SetViewport(framebufferWidth, framebufferHeight);
+
+    foreach (var camera in cameras)
+    {
+        camera.AspectRatio = (float)framebufferWidth / framebufferHeight;
+    }
+
+    // The HUD is baked once in 1280x720 design space; this transform
+    // scales it uniformly (never stretching the glyphs) and anchors it
+    // to the bottom-left of the current framebuffer.
+
+    var hudScale = HudScale(framebufferWidth, framebufferHeight);
+
+    var hudScaleX = HudDesignWidth * hudScale / framebufferWidth;
+
+    var hudScaleY = HudDesignHeight * hudScale / framebufferHeight;
+
+    var hudTransform =
+        Matrix4x4.CreateScale(hudScaleX, hudScaleY, 1.0f)
+        * Matrix4x4.CreateTranslation(
+            hudScaleX - 1.0f,
+            hudScaleY - 1.0f,
+            0.0f);
 
     var activeCamera = cameras[activeCameraIndex];
 
@@ -1352,7 +1489,7 @@ window.Run((currentWindow, deltaTime) =>
     // The shadow pass left the shadow map's viewport active; restore
     // the backbuffer viewport before drawing the scene.
 
-    renderer.SetViewport(1280, 720);
+    renderer.SetViewport(framebufferWidth, framebufferHeight);
 
     // Configure the lit scene program once per frame: the light
     // globals and the shadow map on unit 1. Sampler uniforms require
@@ -1436,7 +1573,7 @@ window.Run((currentWindow, deltaTime) =>
         hudBarBuffer!,
         hudShaderProgram!,
         "uViewProjection",
-        Matrix4x4.Identity,
+        hudTransform,
         hudAtlasTexture!,
         "uTexture");
 
@@ -1444,7 +1581,7 @@ window.Run((currentWindow, deltaTime) =>
         hudTextBuffer!,
         hudShaderProgram!,
         "uViewProjection",
-        Matrix4x4.Identity,
+        hudTransform,
         hudAtlasTexture!,
         "uTexture");
 
@@ -1461,14 +1598,14 @@ window.Run((currentWindow, deltaTime) =>
 
     var keyboard = currentWindow.Input.Keyboard;
 
-    if (keyboard.IsKeyPressed(KeyCode.Number8))
+    if (keyboard.WasKeyPressed(KeyCode.Number8))
     {
         showTextures = !showTextures;
 
         Console.WriteLine($"Textures visible: {showTextures}.");
     }
 
-    if (keyboard.IsKeyPressed(KeyCode.Number9))
+    if (keyboard.WasKeyPressed(KeyCode.Number9))
     {
         wireframeTriangles = !wireframeTriangles;
 
@@ -1477,7 +1614,7 @@ window.Run((currentWindow, deltaTime) =>
         Console.WriteLine($"Wireframe triangles: {wireframeTriangles}.");
     }
 
-    if (keyboard.IsKeyPressed(KeyCode.Number0))
+    if (keyboard.WasKeyPressed(KeyCode.Number0))
     {
         showContainers = !showContainers;
 

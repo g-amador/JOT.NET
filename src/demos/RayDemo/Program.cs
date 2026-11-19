@@ -51,10 +51,19 @@ using JOT.Infrastructure.Silk.Graphics;
 using JOT.Infrastructure.Silk.Input;
 using JOT.Infrastructure.Silk.Windowing;
 
-// Render configuration; overridable through the command line.
+// Render configuration; overridable through the command line. The
+// window starts at the Core Template size (1280x720) while the tracer
+// works at a smaller resolution and the display quad upscales it to
+// fill the framebuffer.
 
-var width = 480;
-var height = 320;
+var width = 640;
+
+var height = 360;
+
+var windowWidth = 1280;
+
+var windowHeight = 720;
+
 var samplesPerSubPixel = 250;
 var frameLimit = -1;
 var secondsLimit = -1;
@@ -68,6 +77,14 @@ for (var i = 0; i < args.Length - 1; ++i)
     else if (args[i] == "--height")
     {
         height = int.Parse(args[i + 1]);
+    }
+    else if (args[i] == "--window-width")
+    {
+        windowWidth = int.Parse(args[i + 1]);
+    }
+    else if (args[i] == "--window-height")
+    {
+        windowHeight = int.Parse(args[i + 1]);
     }
     else if (args[i] == "--samples")
     {
@@ -89,6 +106,12 @@ if (width <= 0 || height <= 0)
         $"Invalid render resolution: {width}x{height}.");
 }
 
+if (windowWidth <= 0 || windowHeight <= 0)
+{
+    throw new ArgumentException(
+        $"Invalid window size: {windowWidth}x{windowHeight}.");
+}
+
 if (samplesPerSubPixel <= 0)
 {
     throw new ArgumentException(
@@ -97,7 +120,8 @@ if (samplesPerSubPixel <= 0)
 
 Console.WriteLine(
     $"Rendering {width}x{height}, {samplesPerSubPixel} samples per "
-    + $"subpixel ({samplesPerSubPixel * 4} per pixel).");
+    + $"subpixel ({samplesPerSubPixel * 4} per pixel), displayed in a "
+    + $"{windowWidth}x{windowHeight} window.");
 
 // The modified Cornell box, in smallpt's original frame: radius,
 // center, emission, albedo, brdf. Walls are giant spheres.
@@ -629,12 +653,15 @@ Ray SubPixelRay(
 // accumulator, tone mapped exactly like smallpt's toInt (clamp,
 // gamma 2.2). The accumulator rows run bottom to top and GL texture
 // uploads interpret the first row as v = 0, the quad's bottom edge,
-// so rows map straight.
+// so rows map straight. The window starts at 1280x720 (the Core
+// Template size) while the tracer renders at 640x360 by default; the
+// quad upscales to the live framebuffer and the viewport follows
+// window resizes.
 
 var window = new SilkWindow(
     "JOT.NET RayDemo — smallpt Cornell box",
-    width,
-    height);
+    windowWidth,
+    windowHeight);
 
 const string DisplayVertexShaderSource = """
     #version 330 core
@@ -764,6 +791,13 @@ window.Run((currentWindow, deltaTime) =>
 
         uploadedPass = currentPass;
     }
+
+    // Track the live framebuffer size: a resized or maximized window
+    // still receives the full texture instead of a corner of it.
+
+    currentWindow.Graphics.SetViewport(
+        currentWindow.Width,
+        currentWindow.Height);
 
     currentWindow.Graphics.Clear(0.0f, 0.0f, 0.0f, 1.0f);
 

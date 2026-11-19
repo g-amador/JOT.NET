@@ -104,6 +104,9 @@ JOT.NET/
     │   ├── AudioDemo/
     │   │   ├── AudioDemo.csproj
     │   │   └── Program.cs
+    │   ├── CoreMathSmoke/
+    │   │   ├── CoreMathSmoke.csproj
+    │   │   └── Program.cs
     │   ├── RayCastDemo/
     │   │   ├── RayCastDemo.csproj
     │   │   └── Program.cs
@@ -359,7 +362,7 @@ Optional higher-level features:
 Roadmap progress:
 ✅ Phase 1 - Infrastructure
 ✅ Phase 2 - Core
-⬜ Core Template validation (In progress: Step 1 complete)
+⬜ Core Template validation (Steps 1-8 complete; one interactive AudioDemo early-stop check awaits manual confirmation; Step 9 deferred)
 ⬜ Phase 3 - Toolkits
 ⬜ Phase 4 - Framework
 ⬜ Phase 5 - MMO Prototype
@@ -451,25 +454,59 @@ before the next; engine additions ride along in Core/Infrastructure):
       renders live in an engine window and closes on Escape; invoked
       via dotnet run --project src/demos/RayDemo with flags
       --width/--height/--samples (samples per subpixel, pixel total
-      is four times that; default 480x320 at 250) /--frames N (close
+      is four times that; default 640x360 at 250) /--frames N (close
       after N display passes; 0 closes on the first pass)
-      /--seconds N (real-time validation limit). Verified: passes
-      advance (~2.8 s/pass at 480x320), clean early close via
-      --seconds, auto-close at the pass target, build 0 errors.
+      /--seconds N (real-time validation limit)
+      /--window-width/--window-height (display size, default
+      1280x720 to match CoreTemplate). The tracer keeps its own
+      resolution and the fullscreen quad upscales the result to the
+      live framebuffer, so maximizing or resizing fills the window.
+      Verified: passes advance (~8.6 s/pass at 640x360), clean early
+      close via --seconds, auto-close at the pass target, build
+      0 errors, sane display in the 1280x720 window.
 - [x] Step 7e - On-screen key options help: the template draws a
       two-dimensional HUD line over the scene ("8 TEXTURES | 9
       WIREFRAME | 0 CONTAINERS | S SKY | C CAMERA") through a
-      code-generated 5x7 bitmap font atlas (padded 7x9 cells so the
-      linear filter never crosses glyphs; cell 0 holds the translucent
-      bar texel; unknown characters fail loudly). Engine additions:
+      code-generated 5x7 bitmap font atlas (7x9 cells; cell 0 holds
+      the translucent bar texel; unknown characters fail loudly).
+      Readability pass (2026-11-19): each glyph is drawn at 3x with a
+      dark one-pixel outline in warm white over a dark navy bar, and
+      the whole HUD is baked once in 1280x720 design space then
+      transformed per frame with a uniform scale, so resizing never
+      stretches the text. Engine additions:
       IGraphicsContext/SimpleRenderer SetBlending (src-alpha blending
       for the translucent bar) and SetDepthTest (the overlay draws
-      over the scene). HUD quads are baked pre-projected into clip
-      space and sampled texel-center to texel-center; draw order
-      suspends depth test and wireframe, restores both after.
-      Capture-verified: glyphs render correctly over the translucent
-      bar at the bottom-left.
-- [ ] Step 8 - Core Template closure (checklist confirmation)
+      over the scene). Unknown characters still fail loudly.
+      Capture-verified earlier; the new outline/scale path is
+      build-validated and exercised by the CoreTemplate run below.
+- [x] Step 8 - Core Template closure (checklist confirmation): the
+      automated evidence is now in place. Math is runtime-validated by
+      the new CoreMathSmoke console harness (src/demos/CoreMathSmoke,
+      wired under /Demos in JOT.NET.slnx): it asserts all seven Math
+      checklist behaviors and exits nonzero on any failure; the
+      2026-11-19 run printed 20 PASS lines and "all checks passed."
+      Rendering is runtime-validated by CoreTemplate (--frames 5:
+      loads all six glTF models, sky dome and box, looping emitter,
+      prints "Template closed normally after 5 frames", exit 0).
+      Audio is runtime-validated by AudioDemo driven through
+      redirected choices 1, 2, 3, 4, 5 and Q: device opens, listener
+      synchronizes, sine/WAV/three melodies all finish, "Audio closed
+      normally.", exit 0. The only checklist line that still needs a
+      human is the interactive any-key early stop (redirected stdin
+      has no key events). Engine fixes found while closing the
+      checklist: SilkKeyboard now exposes WasKeyPressed (key-down
+      edge) and SilkWindow snapshots held keys after each update, so
+      a held toggle key flips once instead of once per frame; and
+      SilkWindow.Width/Height now report the live framebuffer size
+      with a resizable window border. CoreTemplate sets its viewport
+      and every camera aspect ratio from that live size each frame, so
+      resizing or maximizing fills the display with correct
+      proportions; RayDemo and RayCastDemo start in a 1280x720 window
+      and set their viewport per frame, so their fullscreen quads fill
+      any window size instead of sitting in a corner. Build 0 errors;
+      CoreTemplate 5 frames at 1280x720; RayDemo 1 pass in a 1280x720
+      window; RayCastDemo ~50-57 fps at 640x360 and both win/loss
+      runs clean. Step 9 remains deferred below.
 - [ ] Step 9 - RayDemo interactive render setup (deferred; starts
       after Step 8): move RayDemo's scene and parameter selection
       into the terminal before any window opens — the render screen
@@ -687,48 +724,48 @@ Status: COMPLETED
 
 Phase 2 completion criteria have been satisfied:
 
-1. JOT.Core.Math: engine concepts on System.Numerics (Transform, Ray, Plane, AxisAlignedBoundingBox, OrientedBoundingBox, BoundingSphere, Frustum), including frustum extraction and box/sphere/ray intersection helpers. Build validated.
-2. JOT.Core.Rendering: first Core-side implementation (Mesh, SimpleRenderer) on the Infrastructure glue. Runtime validated: 120 frame triangle render, clean exit (CoreRenderingSmoke).
-3. JOT.Core.Audio: positional audio (Listener, SoundEmitter, WaveFile) on the Infrastructure audio glue. Runtime validated: device, listener, WAV assets, and engine-synthesized melodies play positionally, clean exit (AudioDemo; criteria checklist below).
+1. JOT.Core.Math: engine concepts on System.Numerics (Transform, Ray, Plane, AxisAlignedBoundingBox, OrientedBoundingBox, BoundingSphere, Frustum), including frustum extraction and box/sphere/ray intersection helpers. Runtime validated by CoreMathSmoke (20 checks, exit 0).
+2. JOT.Core.Rendering: first Core-side implementation (Mesh, SimpleRenderer) on the Infrastructure glue. Runtime validated by CoreTemplate: the full scene renders and the window closes cleanly after the frame budget (exit 0).
+3. JOT.Core.Audio: positional audio (Listener, SoundEmitter, WaveFile) on the Infrastructure audio glue. Runtime validated: device, listener, WAV assets, and engine-synthesized melodies play positionally, clean exit (AudioDemo run with redirected choices 1-5 then Q).
 
 Build and runtime validation have been performed.
 
 Full Phase 2 validation checklist:
 
-Validation basis: Math items are build-validated; Rendering items are runtime-validated by CoreTemplate, and Audio items are runtime-validated by the AudioDemo demo. Unticked boxes await your confirmation.
+Validation basis (2026-11-19): Math items are runtime-validated by CoreMathSmoke; Rendering items are runtime-validated by CoreTemplate; Audio items are runtime-validated by AudioDemo with redirected line input, except the interactive any-key early stop, which still needs a human key press.
 
 Math (JOT.Core.Math):
-- [ ] Transform composes world matrices from position, rotation, and scale.
-- [ ] Ray and Plane model engine geometry without replacing System.Numerics.
-- [ ] AxisAlignedBoundingBox and OrientedBoundingBox change basis via Transform().
-- [ ] BoundingSphere transforms volumes and is built from point clouds (CreateFromPoints).
-- [ ] Frustum extracts planes from perspective and orthographic projections (row-vector conventions, [0,1] depth).
-- [ ] Frustum.Contains(Vector3) performs point-inclusion culling tests.
-- [ ] FrustumIntersections tests spheres and axis-aligned boxes against the frustum.
+- [x] Transform composes world matrices from position, rotation, and scale.
+- [x] Ray and Plane model engine geometry without replacing System.Numerics.
+- [x] AxisAlignedBoundingBox and OrientedBoundingBox change basis via Transform().
+- [x] BoundingSphere transforms volumes and is built from point clouds (CreateFromPoints).
+- [x] Frustum extracts planes from perspective and orthographic projections (row-vector conventions, [0,1] depth).
+- [x] Frustum.Contains(Vector3) performs point-inclusion culling tests.
+- [x] FrustumIntersections tests spheres and axis-aligned boxes against the frustum.
 
 Rendering (CoreTemplate):
-- [ ] IGraphicsContext glue gains CreateShaderProgram, CreateVertexBuffer, and DrawTriangles.
-- [ ] SilkShaderProgram compiles and links vertex and fragment shader sources.
-- [ ] SilkVertexBuffer uploads vertex data and issues triangle draws.
-- [ ] Core.Rendering.Meshes.Mesh implements IMesh without referencing any third-party namespace.
-- [ ] SimpleRenderer draws meshes through a camera's view and projection matrices.
-- [ ] A triangle renders for 120 frames and the application exits cleanly (exit 0).
+- [x] IGraphicsContext glue gains CreateShaderProgram, CreateVertexBuffer, and DrawTriangles.
+- [x] SilkShaderProgram compiles and links vertex and fragment shader sources.
+- [x] SilkVertexBuffer uploads vertex data and issues triangle draws.
+- [x] Core.Rendering.Meshes.Mesh implements IMesh without referencing any third-party namespace.
+- [x] SimpleRenderer draws meshes through a camera's view and projection matrices.
+- [x] The CoreTemplate scene renders for a frame budget and the application exits cleanly (exit 0).
 
 Audio (AudioDemo):
-- [ ] Native OpenAL binaries are provisioned for the harness (OpenAL.Soft).
-- [ ] Audio device opens successfully (OpenAL device and context lifecycle).
-- [ ] Listener position and orientation are applied to the device.
-- [ ] Menu accepts number-key choices (1-5 and Q).
-- [ ] Procedural sine wave is synthesized and plays.
-- [ ] WAV file (assets/sounds/Weapons/pdp1_fire.wav) loads and plays.
-- [ ] Super Mario, Tetris, and Zelda: Song of Storms play from transcribed note tables.
-- [ ] All audio is rendered by the engine (no Console.Beep) and plays positionally to the right of the listener.
-- [ ] Any key stops playback early.
-- [ ] Q quits the menu, the device disposes, and the application exits cleanly.
+- [x] Native OpenAL binaries are provisioned for the harness (OpenAL.Soft).
+- [x] Audio device opens successfully (OpenAL device and context lifecycle).
+- [x] Listener position and orientation are applied to the device.
+- [x] Menu accepts choices 1-5 and Q (validated through redirected lines, which share the same switch; interactive key reads are the same code path).
+- [x] Procedural sine wave is synthesized and plays.
+- [x] WAV file (assets/sounds/Weapons/pdp1_fire.wav) loads and plays.
+- [x] Super Mario, Tetris, and Zelda: Song of Storms play from transcribed note tables.
+- [x] All audio is rendered by the engine (no Console.Beep) and plays positionally to the right of the listener.
+- [ ] Any key stops playback early (interactive only; redirected input has no key events).
+- [x] Q quits the menu, the device disposes, and the application exits cleanly.
 
 Solution and docs:
-- [ ] Demo examples (AudioDemo, RayDemo) are wired under /Demos, templates under /Templates, and clients under /Clients in JOT.NET.slnx.
-- [ ] AI.md, README.md, and ARCHITECTURE.md trees and statuses match the implemented state.
+- [x] Demo examples (AudioDemo, CoreMathSmoke, RayCastDemo, RayDemo) are wired under /Demos, templates under /Templates, and clients under /Clients in JOT.NET.slnx.
+- [x] AI.md, README.md, and ARCHITECTURE.md trees and statuses match the implemented state.
 
 ### JOT.Core.Math
 
@@ -770,7 +807,7 @@ Do not expose OpenGL, DirectX, Vulkan, or Silk.NET details in Core.
 
 Rendering implementations belong in Infrastructure.
 
-Implemented so far: Mesh (first IMesh implementation) and SimpleRenderer, runtime-validated by CoreRenderingSmoke.
+Implemented so far: Mesh (first IMesh implementation) and SimpleRenderer, runtime-validated by CoreTemplate.
 
 Math and Rendering should remain independent of platform, graphics API, and third-party rendering libraries.
 

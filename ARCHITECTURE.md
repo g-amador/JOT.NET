@@ -66,6 +66,9 @@ JOT.NET/
     │   ├── AudioDemo/
     │   │   ├── AudioDemo.csproj
     │   │   └── Program.cs
+    │   ├── CoreMathSmoke/
+    │   │   ├── CoreMathSmoke.csproj
+    │   │   └── Program.cs
     │   ├── RayCastDemo/
     │   │   ├── RayCastDemo.csproj
     │   │   └── Program.cs
@@ -196,6 +199,22 @@ JOT.NET/
             ├── JOT.Server.csproj
             └── Program.cs
 ```
+
+Validation and display conventions:
+
+- `CoreMathSmoke` (`src/demos/CoreMathSmoke`) is a console harness
+  that asserts the JOT.Core.Math checklist behaviors (transform,
+  ray/plane, AABB/OBB, bounding sphere, frustum extraction and
+  containment, and the intersection helpers) and exits nonzero on
+  failure; it adds no engine code.
+- The keyboard contract separates held input (`IsKeyPressed`, for
+  movement and firing) from one-shot input (`WasKeyPressed`, for
+  toggles and weapon selection). SilkWindow snapshots the mapped keys
+  after every update so a held key cannot flip a toggle once per frame.
+- `IWindow.Width`/`Height` report the live framebuffer size and the
+  window border is resizable. Templates and demos set their viewport
+  (and camera aspect, where one exists) from that size every frame, so
+  maximizing or resizing fills the whole display.
 
 # Layer Dependencies
 
