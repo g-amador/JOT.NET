@@ -13,6 +13,11 @@ public sealed class SilkInputContext : IInputContext
     public IKeyboard Keyboard { get; }
 
     /// <summary>
+    /// Gets the primary mouse device.
+    /// </summary>
+    public IMouse Mouse { get; }
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="SilkInputContext"/> class.
     /// </summary>
     /// <param name="inputContext">The underlying Silk.NET input context.</param>
@@ -24,15 +29,23 @@ public sealed class SilkInputContext : IInputContext
             ?? throw new InvalidOperationException(
                 "No keyboard device is available.");
 
+        var mouse = inputContext.Mice.FirstOrDefault()
+            ?? throw new InvalidOperationException(
+                "No mouse device is available.");
+
         Keyboard = new SilkKeyboard(keyboard);
+
+        Mouse = new SilkMouse(mouse);
     }
 
     /// <summary>
-    /// Captures the keyboard state at the end of a frame so the next
-    /// frame can report key-down transitions.
+    /// Clears the keyboard's latched key-down edges and the mouse's
+    /// frame state at the end of a frame so the next frame starts from
+    /// a clean slate.
     /// </summary>
-    internal void CaptureFrameState()
+    internal void EndFrame()
     {
-        ((SilkKeyboard)Keyboard).CaptureFrameState();
+        ((SilkKeyboard)Keyboard).EndFrame();
+        ((SilkMouse)Mouse).EndFrame();
     }
 }

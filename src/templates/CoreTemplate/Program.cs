@@ -1,5 +1,5 @@
 ﻿// The JOT.NET Core Template validation program (AI.md success criteria);
-// currently at Step 7: multiple camera views — the C key cycles the
+// currently at Step 8 (Core Template closure). The C key cycles the
 // orbit view, a grass-level cow-side view and a near-top-down view;
 // the view-projection, sky containers and audio listener all follow
 // the active camera.
@@ -206,7 +206,7 @@ const string HudFragmentShaderSource = """
 // rules. The glyphs are warm white against the dark bar so they read
 // on both the bright sky and the shadowed grass.
 
-const string HudCharset = "089ACEFIKMNORSTUWXY|";
+const string HudCharset = "089ACDEFHIKLMNOPRSTUWXY|";
 
 const int HudAtlasColumns = 8;
 
@@ -223,13 +223,17 @@ static (char Name, string[] Rows)[] GetHudGlyphPatterns()
         ('9', [".###.", "#...#", "#...#", ".####", "....#", "#...#", ".###."]),
         ('A', [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]),
         ('C', [".####", "#....", "#....", "#....", "#....", "#....", ".####"]),
+        ('D', ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."]),
         ('E', ["#####", "#....", "#....", "####.", "#....", "#....", "#####"]),
         ('F', ["#####", "#....", "#....", "####.", "#....", "#....", "#...."]),
+        ('H', ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]),
         ('I', ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"]),
         ('K', ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"]),
+        ('L', ["#....", "#....", "#....", "#....", "#....", "#....", "#####"]),
         ('M', ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"]),
         ('N', ["#...#", "##..#", "##..#", "#.#.#", "#..##", "#..##", "#...#"]),
         ('O', [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."]),
+        ('P', ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."]),
         ('R', ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"]),
         ('S', [".####", "#....", "#....", ".###.", "....#", "....#", "####."]),
         ('T', ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."]),
@@ -371,14 +375,25 @@ void SetHudTexel(
     pixels[offset + 3] = alpha;
 }
 
-// Bakes the HUD help line into a clip-space quad per glyph on the
-// fixed interleaved vertex layout. Positions resolve against the
-// current framebuffer, so the HUD scales with the window instead of
-// stretching: text pixels multiply a uniform scale derived from the
-// smaller of width/1280 and height/720. Unknown characters fail
-// loudly.
+// Bakes the HUD help text into a clip-space quad per glyph on the
+// fixed interleaved vertex layout. The text is bottom-left anchored
+// and the newline character starts a new line below the previous one.
+// Positions resolve against the current framebuffer, so the HUD scales
+// with the window instead of stretching: text pixels multiply a
+// uniform scale derived from the smaller of width/1280 and
+// height/720. Unknown characters fail loudly.
 
-const string HudHelpText = "8 TEXTURES | 9 WIREFRAME | 0 CONTAINERS | S SKY | C CAMERA";
+const string HudHelpText =
+    "CONTROLS | H HIDES THIS HELP\n"
+    + "8 TEXTURES   9 WIREFRAME   0 CONTAINERS\n"
+    + "S SKY   C CAMERA   ESC CLOSES";
+
+// When the help is hidden a one-line reminder stays on screen so the
+// help can be brought back without guessing.
+
+const string HudHiddenText = "H HELP";
+
+const int HudLineGapPixels = 3;
 
 const float HudDesignWidth = 1280.0f;
 
@@ -425,22 +440,41 @@ float[] BuildHudTextVertices(
 
     var glyphAdvance = HudCellWidth * glyphPixelScale;
 
+    var lineCount = 1;
+
+    foreach (var character in text)
+    {
+        if (character == '\n')
+        {
+            ++lineCount;
+        }
+    }
+
+    var lineAdvance = (HudCellHeight + HudLineGapPixels) * glyphPixelScale;
+
+    // Pixel coordinates are top-origin (HudClipY flips them). The
+    // block is anchored so its last line keeps the original 36-pixel
+    // bottom margin, and earlier lines stack above it.
+
     var textPixelX = 12.0f * scale;
 
-    var textPixelY = viewportHeight - 36.0f * scale;
+    var textPixelY = viewportHeight
+        - 36.0f * scale
+        - (lineCount - 1) * lineAdvance;
 
     var glyphCount = 0;
 
     foreach (var character in text)
     {
         if (character != ' '
+            && character != '\n'
             && !cellsByCharacter.ContainsKey(character))
         {
             throw new ArgumentException(
                 $"Character '{character}' has no glyph in the HUD font atlas.");
         }
 
-        if (character != ' ')
+        if (character is not ' ' and not '\n')
         {
             ++glyphCount;
         }
@@ -452,8 +486,19 @@ float[] BuildHudTextVertices(
 
     var penX = textPixelX;
 
+    var linePixelY = textPixelY;
+
     for (var i = 0; i < text.Length; ++i)
     {
+        if (text[i] == '\n')
+        {
+            penX = textPixelX;
+
+            linePixelY += lineAdvance;
+
+            continue;
+        }
+
         if (text[i] == ' ')
         {
             penX += glyphAdvance;
@@ -482,9 +527,9 @@ float[] BuildHudTextVertices(
         var x0 = HudClipX(penX, viewportWidth);
         var x1 = HudClipX(penX + glyphAdvance, viewportWidth);
 
-        var y0 = HudClipY(textPixelY, viewportHeight);
+        var y0 = HudClipY(linePixelY, viewportHeight);
         var y1 = HudClipY(
-            textPixelY + HudCellHeight * glyphPixelScale,
+            linePixelY + HudCellHeight * glyphPixelScale,
             viewportHeight);
 
         // Two triangles covering the glyph quad, corners ordered
@@ -538,6 +583,7 @@ float[] BuildHudTextVertices(
 }
 
 // Bakes the translucent HUD bar quad that sits behind the help text.
+// The bar spans the longest line and all lines, bottom-left anchored.
 
 float[] BuildHudBarVertices(
     string text,
@@ -552,14 +598,35 @@ float[] BuildHudBarVertices(
 
     var glyphAdvance = HudCellWidth * glyphPixelScale;
 
+    var lineAdvance = (HudCellHeight + HudLineGapPixels) * glyphPixelScale;
+
+    var lines = text.Split('\n');
+
+    var longestLineLength = 0;
+
+    foreach (var line in lines)
+    {
+        longestLineLength = Math.Max(longestLineLength, line.Length);
+    }
+
     var textPixelX = 12.0f * scale;
 
-    var textPixelY = viewportHeight - 36.0f * scale;
+    var textPixelY = viewportHeight
+        - 36.0f * scale
+        - (lines.Length - 1) * lineAdvance;
+
+    // Pixel coordinates are top-origin (HudClipY flips them), so the
+    // first line sits above the last line and later lines increase
+    // pixel Y, which moves them down the screen.
 
     var barPixelX = textPixelX - 6.0f * scale;
-    var barPixelWidth = text.Length * glyphAdvance + 12.0f * scale;
-    var barPixelY = textPixelY - 4.0f * scale;
-    var barPixelHeight = HudCellHeight * glyphPixelScale + 8.0f * scale;
+    var barPixelWidth = longestLineLength * glyphAdvance + 12.0f * scale;
+    var barPixelTop = textPixelY - 4.0f * scale;
+    var barPixelBottom = textPixelY
+        + (lines.Length - 1) * lineAdvance
+        + HudCellHeight * glyphPixelScale
+        + 4.0f * scale;
+    var barPixelHeight = barPixelBottom - barPixelTop;
 
     // The bar quad samples the dedicated bar texel in cell 0.
 
@@ -569,8 +636,8 @@ float[] BuildHudBarVertices(
     var x0 = HudClipX(barPixelX, viewportWidth);
     var x1 = HudClipX(barPixelX + barPixelWidth, viewportWidth);
 
-    var y0 = HudClipY(barPixelY, viewportHeight);
-    var y1 = HudClipY(barPixelY + barPixelHeight, viewportHeight);
+    var y0 = HudClipY(barPixelBottom, viewportHeight);
+    var y1 = HudClipY(barPixelTop, viewportHeight);
 
     var vertices = new float[6 * stride];
 
@@ -964,6 +1031,10 @@ IVertexBuffer? hudBarBuffer = null;
 
 IVertexBuffer? hudTextBuffer = null;
 
+IVertexBuffer? hudHintBarBuffer = null;
+
+IVertexBuffer? hudHintTextBuffer = null;
+
 SilkAudioDevice? audioDevice = null;
 
 Listener? listener = null;
@@ -989,6 +1060,8 @@ var showTextures = true;
 var showContainers = false;
 
 var wireframeTriangles = false;
+
+var showHud = true;
 
 var frameCount = 0;
 
@@ -1021,7 +1094,7 @@ window.Run((currentWindow, deltaTime) =>
 
         modelsTextureOff = renderer.CreateTexture(1, 1, [byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue]);
 
-        // HUD: atlas texture plus the help line quads. The glyph cells
+        // HUD: atlas texture plus the help text quads. The glyph cells
         // map in HudCharset order after the reserved cell 0 (bar).
 
         var hudCellsByCharacter = new Dictionary<char, int>();
@@ -1058,6 +1131,23 @@ window.Run((currentWindow, deltaTime) =>
                 "hud text",
                 BuildHudTextVertices(
                     HudHelpText,
+                    hudCellsByCharacter,
+                    HudDesignWidth,
+                    HudDesignHeight)));
+
+        hudHintBarBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "hud hint bar",
+                BuildHudBarVertices(
+                    HudHiddenText,
+                    HudDesignWidth,
+                    HudDesignHeight)));
+
+        hudHintTextBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "hud hint text",
+                BuildHudTextVertices(
+                    HudHiddenText,
                     hudCellsByCharacter,
                     HudDesignWidth,
                     HudDesignHeight)));
@@ -1396,9 +1486,22 @@ window.Run((currentWindow, deltaTime) =>
             $"Audio emitter looping 'explosion6.wav' ({emitterWave.Seconds:F1}s at {emitterWave.SampleRate} Hz, {emitterWave.Channels} ch) at the cone.");
     }
 
+    // Input is handled before rendering so a toggle is visible on the
+    // same frame it is pressed. WasKeyPressed reports one edge per
+    // physical press, so holding a key cannot flip a toggle repeatedly.
+
+    var keyboard = currentWindow.Input.Keyboard;
+
+    if (keyboard.WasKeyPressed(KeyCode.H))
+    {
+        showHud = !showHud;
+
+        Console.WriteLine($"Help visible: {showHud}.");
+    }
+
     // Cycle the sky mode on the S key.
 
-    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.S))
+    if (keyboard.WasKeyPressed(KeyCode.S))
     {
         skyMode = skyMode switch
         {
@@ -1412,13 +1515,42 @@ window.Run((currentWindow, deltaTime) =>
 
     // Cycle the active camera view on the C key.
 
-    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.C))
+    if (keyboard.WasKeyPressed(KeyCode.C))
     {
         activeCameraIndex = (activeCameraIndex + 1) % cameras.Count;
 
         Console.WriteLine(
             $"Camera view: {cameraViews[activeCameraIndex]}.");
     }
+
+    // Debug toggle keys: 8 texture visibility, 9 wireframe triangles,
+    // 0 wireframe containers.
+
+    if (keyboard.WasKeyPressed(KeyCode.Number8))
+    {
+        showTextures = !showTextures;
+
+        Console.WriteLine($"Textures visible: {showTextures}.");
+    }
+
+    if (keyboard.WasKeyPressed(KeyCode.Number9))
+    {
+        wireframeTriangles = !wireframeTriangles;
+
+        Console.WriteLine($"Wireframe triangles: {wireframeTriangles}.");
+    }
+
+    if (keyboard.WasKeyPressed(KeyCode.Number0))
+    {
+        showContainers = !showContainers;
+
+        Console.WriteLine($"Containers visible: {showContainers}.");
+    }
+
+    // The wireframe mode must be in place before the scene draws; the
+    // HUD temporarily disables it and restores it below.
+
+    renderer!.SetWireframe(wireframeTriangles);
 
     // The active camera drives the view: composite matrices and the
     // audio listener follow it every frame. The framebuffer viewport
@@ -1564,13 +1696,19 @@ window.Run((currentWindow, deltaTime) =>
     // space. Depth testing is suspended so the overlay covers the
     // scene, triangles stay filled, and alpha blending mixes the
     // translucent bar and glyph pixels; all state restores after.
+    // H toggles the full help; while hidden a small "H HELP" reminder
+    // stays visible.
+
+    var hudBar = showHud ? hudBarBuffer! : hudHintBarBuffer!;
+
+    var hudText = showHud ? hudTextBuffer! : hudHintTextBuffer!;
 
     renderer.SetWireframe(false);
     renderer.SetDepthTest(false);
     renderer.SetBlending(true);
 
     renderer.DrawTriangles(
-        hudBarBuffer!,
+        hudBar,
         hudShaderProgram!,
         "uViewProjection",
         hudTransform,
@@ -1578,7 +1716,7 @@ window.Run((currentWindow, deltaTime) =>
         "uTexture");
 
     renderer.DrawTriangles(
-        hudTextBuffer!,
+        hudText,
         hudShaderProgram!,
         "uViewProjection",
         hudTransform,
@@ -1587,42 +1725,12 @@ window.Run((currentWindow, deltaTime) =>
 
     renderer.SetBlending(false);
     renderer.SetDepthTest(true);
+    renderer.SetWireframe(wireframeTriangles);
 
-    if (wireframeTriangles)
-    {
-        renderer.SetWireframe(true);
-    }
+    ++frameCount;
 
-    // Debug toggle keys: 8 texture visibility, 9 wireframe triangles,
-    // 0 wireframe containers.
-
-    var keyboard = currentWindow.Input.Keyboard;
-
-    if (keyboard.WasKeyPressed(KeyCode.Number8))
-    {
-        showTextures = !showTextures;
-
-        Console.WriteLine($"Textures visible: {showTextures}.");
-    }
-
-    if (keyboard.WasKeyPressed(KeyCode.Number9))
-    {
-        wireframeTriangles = !wireframeTriangles;
-
-        renderer.SetWireframe(wireframeTriangles);
-
-        Console.WriteLine($"Wireframe triangles: {wireframeTriangles}.");
-    }
-
-    if (keyboard.WasKeyPressed(KeyCode.Number0))
-    {
-        showContainers = !showContainers;
-
-        Console.WriteLine($"Containers visible: {showContainers}.");
-    }
-
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Escape)
-        || (frameLimit is int limit && ++frameCount >= limit))
+    if (keyboard.WasKeyPressed(KeyCode.Escape)
+        || (frameLimit is int limit && frameCount >= limit))
     {
         Console.WriteLine($"Emitter still playing at close: {coneSound!.IsPlaying}.");
 

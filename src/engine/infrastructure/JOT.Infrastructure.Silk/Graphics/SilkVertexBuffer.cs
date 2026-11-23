@@ -115,4 +115,11 @@ internal sealed class SilkVertexBuffer : IVertexBuffer
     {
         _gl.BindVertexArray(_vertexArrayObject);
     }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        _gl.DeleteBuffer(_vertexBufferObject);
+        _gl.DeleteVertexArray(_vertexArrayObject);
+    }
 }

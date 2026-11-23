@@ -9,4 +9,9 @@ public interface IInputContext
     /// Gets the primary keyboard.
     /// </summary>
     IKeyboard Keyboard { get; }
+
+    /// <summary>
+    /// Gets the primary mouse.
+    /// </summary>
+    IMouse Mouse { get; }
 }

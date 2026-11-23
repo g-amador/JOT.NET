@@ -45,11 +45,28 @@
 // 72-column listing and the sub-4096-byte binary — have no C#
 // counterpart and are not reproduced here.
 //
+// Interactive setup (the default when no flags are given, or when
+// --interactive is passed): the terminal asks for the scene, the
+// pass budget (samples per subpixel) and one of five standard 16:9
+// resolutions, with per-pass and total time estimates measured from
+// a 64x36 calibration pass. All passes render before any window
+// opens; the finished image then appears in the display window with
+// no progressive preview. Command-line flags keep the original
+// progressive-preview mode for headless validation.
+//
+// Model rendering: an optional triangle mesh imported from
+// assets/models is traversed through a BVH with Möller–Trumbore
+// intersection and shaded with its material diffuse color. The
+// default scene stays the ray-sphere smallpt Cornell box so the
+// original validation is unchanged.
+//
 // Output: none on disk. The window closes on Escape.
 
+using JOT.Infrastructure.Assimp.Importing;
 using JOT.Infrastructure.Silk.Graphics;
 using JOT.Infrastructure.Silk.Input;
 using JOT.Infrastructure.Silk.Windowing;
+using System.Numerics;
 
 // Render configuration; overridable through the command line. The
 // window starts at the Core Template size (1280x720) while the tracer
@@ -67,6 +84,9 @@ var windowHeight = 720;
 var samplesPerSubPixel = 250;
 var frameLimit = -1;
 var secondsLimit = -1;
+var modelPath = (string?)null;
+
+var interactiveMode = args.Contains("--interactive") || args.Length == 0;
 
 for (var i = 0; i < args.Length - 1; ++i)
 {
@@ -98,6 +118,10 @@ for (var i = 0; i < args.Length - 1; ++i)
     {
         secondsLimit = int.Parse(args[i + 1]);
     }
+    else if (args[i] == "--model")
+    {
+        modelPath = args[i + 1];
+    }
 }
 
 if (width <= 0 || height <= 0)
@@ -117,11 +141,6 @@ if (samplesPerSubPixel <= 0)
     throw new ArgumentException(
         $"Invalid sample count: {samplesPerSubPixel}.");
 }
-
-Console.WriteLine(
-    $"Rendering {width}x{height}, {samplesPerSubPixel} samples per "
-    + $"subpixel ({samplesPerSubPixel * 4} per pixel), displayed in a "
-    + $"{windowWidth}x{windowHeight} window.");
 
 // The modified Cornell box, in smallpt's original frame: radius,
 // center, emission, albedo, brdf. Walls are giant spheres.
@@ -153,25 +172,38 @@ var cameraOrigin = new Vec3(50, 52, 295.6);
 
 var cameraDirection = Vec3.Normalize(new Vec3(0, -0.042612, -1));
 
-var cameraRight = new Vec3(width * .5135 / height);
+// Optional imported triangle-mesh scene geometry, traversed by a BVH.
+// It stays null for the default smallpt Cornell box.
 
-var cameraUp = Vec3.Normalize(Vec3.Cross(cameraRight, cameraDirection)) * .5135;
+TriangleMesh? sceneMesh = null;
 
-// Nearest ray-sphere hit across the whole scene (smallpt's
-// intersect(); the b+/-det candidates are evaluated in that order
-// so a hairline respect for epsilon keeps surface origins from
-// self-intersecting).
+// Scene 2 replaces the mirror sphere with the imported model, so the
+// two do not overlap.
+
+var includeMirrorSphere = true;
+
+// Nearest hit across the whole scene: ray-sphere tests for the smallpt
+// Cornell box, plus an optional triangle-mesh BVH. Spheres keep their
+// original b∓sqrt(det) candidate order; the triangulated mesh reports
+// its own nearest hit. The result is a common Hit so the radiance
+// path shades both geometry kinds the same way.
 
 bool SceneHit(
     in Ray ray,
     out double distance,
-    out int index)
+    out Hit hit)
 {
     var nearest = 1e20;
-    var nearestIndex = -1;
+    var nearestHit = default(Hit);
+    var found = false;
 
     for (var i = 0; i < spheres.Length; ++i)
     {
+        if (!includeMirrorSphere && i == 6)
+        {
+            continue;
+        }
+
         var sphere = spheres[i];
 
         var op = sphere.Center - ray.Origin;
@@ -191,27 +223,45 @@ bool SceneHit(
 
         var candidate = b - root;
 
-        if (candidate > Epsilon && candidate < nearest)
+        if (candidate <= Epsilon || candidate >= nearest)
         {
-            nearest = candidate;
-            nearestIndex = i;
-
-            continue;
+            candidate = b + root;
         }
 
-        candidate = b + root;
-
         if (candidate > Epsilon && candidate < nearest)
         {
             nearest = candidate;
-            nearestIndex = i;
+
+            var position = ray.Origin + ray.Direction * candidate;
+
+            nearestHit = new Hit(
+                position,
+                Vec3.Normalize(position - sphere.Center),
+                sphere.Emission,
+                sphere.Albedo,
+                sphere.Brdf,
+                i == lampIndex);
+
+            found = true;
         }
     }
 
-    distance = nearest;
-    index = nearestIndex;
+    if (sceneMesh is not null
+        && sceneMesh.TryIntersect(
+            ray,
+            nearest,
+            out var triangleDistance,
+            out var triangleHit))
+    {
+        nearest = triangleDistance;
+        nearestHit = triangleHit;
+        found = true;
+    }
 
-    return nearestIndex >= 0;
+    distance = nearest;
+    hit = nearestHit;
+
+    return found;
 }
 
 // Explicit light sampling (the first smallpt modification): cone
@@ -260,8 +310,8 @@ Vec3 SampleLampDirect(
     // The soft shadow test: a shadow ray through the scene; only the
     // lamp visible from the shading point contributes.
 
-    if (SceneHit(new Ray(position, direction), out _, out var shadowIndex)
-        && shadowIndex == lampIndex)
+    if (SceneHit(new Ray(position, direction), out _, out var shadowHit)
+        && shadowHit.IsLamp)
     {
         var radianceCosine = Vec3.Dot(direction, normal);
 
@@ -286,24 +336,26 @@ Vec3 Radiance(
     bool suppressLamp,
     ref ulong state)
 {
-    if (!SceneHit(ray, out var distance, out var index))
+    if (!SceneHit(ray, out _, out var hit))
     {
         return Vec3.Zero;
     }
 
-    var sphere = spheres[index];
+    var position = hit.Position;
 
-    var position = ray.Origin + ray.Direction * distance;
+    // Triangle hits carry an interpolated normal; sphere hits carry
+    // the outward radial normal. Both are flipped to face the ray so
+    // the diffuse hemisphere and the glass entering test agree.
 
-    var normal = Vec3.Normalize(position - sphere.Center);
+    var normal = hit.Normal;
 
     var forwardNormal = Vec3.Dot(normal, ray.Direction) < 0
         ? normal
         : -normal;
 
-    var albedo = sphere.Albedo;
+    var albedo = hit.Albedo;
 
-    if (suppressLamp && index == lampIndex)
+    if (suppressLamp && hit.IsLamp)
     {
         // The explicit light sample at the previous diffuse vertex
         // accounted for this emission; counting it again would be
@@ -323,7 +375,7 @@ Vec3 Radiance(
 
         if (Random(ref state) >= survival)
         {
-            return sphere.Emission;
+            return hit.Emission;
         }
 
         albedo /= survival;
@@ -332,9 +384,9 @@ Vec3 Radiance(
     var mirrored = ray.Direction
         - normal * (2 * Vec3.Dot(ray.Direction, normal));
 
-    if (sphere.Brdf == Brdf.Specular)
+    if (hit.Brdf == Brdf.Specular)
     {
-        return sphere.Emission
+        return hit.Emission
             + Vec3.Mult(albedo, Radiance(
                 new Ray(position, mirrored),
                 depth,
@@ -342,7 +394,7 @@ Vec3 Radiance(
                 ref state));
     }
 
-    if (sphere.Brdf == Brdf.Glass)
+    if (hit.Brdf == Brdf.Glass)
     {
         var entering = Vec3.Dot(normal, forwardNormal) > 0;
 
@@ -359,7 +411,7 @@ Vec3 Radiance(
         {
             // Total internal reflection.
 
-            return sphere.Emission
+            return hit.Emission
                 + Vec3.Mult(albedo, Radiance(
                     new Ray(position, mirrored),
                     depth,
@@ -409,7 +461,7 @@ Vec3 Radiance(
                 + Radiance(new Ray(position, refracted), depth, false, ref state)
                     * (1 - fresnelReflectance);
 
-        return sphere.Emission + Vec3.Mult(albedo, secondary);
+        return hit.Emission + Vec3.Mult(albedo, secondary);
     }
 
     // Ideal diffuse: cosine importance sampling of the hemisphere.
@@ -446,7 +498,7 @@ Vec3 Radiance(
         true,
         ref state);
 
-    return sphere.Emission
+    return hit.Emission
         + Vec3.Mult(albedo, direct + indirect);
 }
 
@@ -475,6 +527,512 @@ double Random(ref ulong state)
 
     return (mixed >> 11) * (1.0 / 9007199254740992.0);
 }
+
+// Locates the repository's assets folder by walking up from the build
+// output, so the interactive model default and a relative --model path
+// both resolve no matter where the demo is launched from.
+
+string FindRepositoryRoot()
+{
+    var directory = new DirectoryInfo(AppContext.BaseDirectory);
+
+    while (directory is not null)
+    {
+        if (Directory.Exists(Path.Combine(directory.FullName, "assets")))
+        {
+            return directory.FullName;
+        }
+
+        directory = directory.Parent;
+    }
+
+    throw new DirectoryNotFoundException(
+        $"Failed to locate the assets directory from '{AppContext.BaseDirectory}'.");
+}
+
+string ResolveModelPath(string path)
+{
+    if (Path.IsPathRooted(path) && File.Exists(path))
+    {
+        return path;
+    }
+
+    var direct = Path.GetFullPath(path);
+
+    if (File.Exists(direct))
+    {
+        return direct;
+    }
+
+    var repositoryRoot = FindRepositoryRoot();
+
+    var fromRoot = Path.Combine(repositoryRoot, path);
+
+    if (File.Exists(fromRoot))
+    {
+        return fromRoot;
+    }
+
+    var relative = path
+        .Replace('/', Path.DirectorySeparatorChar)
+        .Replace('\\', Path.DirectorySeparatorChar);
+
+    var assetsPrefix = "assets" + Path.DirectorySeparatorChar;
+
+    if (relative.StartsWith(assetsPrefix, StringComparison.OrdinalIgnoreCase))
+    {
+        relative = relative[assetsPrefix.Length..];
+    }
+
+    var fromAssets = Path.Combine(
+        repositoryRoot,
+        "assets",
+        relative);
+
+    if (File.Exists(fromAssets))
+    {
+        return fromAssets;
+    }
+
+    throw new FileNotFoundException(
+        $"Model file not found: '{path}'.",
+        path);
+}
+
+// Imports a model through the engine's Assimp glue, normalizes it to a
+// 30-unit longest side, and places it where the mirror sphere sits in
+// the Cornell box (the two are never shown together).
+
+TriangleMesh LoadModelScene(string path)
+{
+    using var importer = new AssimpModelImporter();
+
+    var model = importer.Import(path);
+
+    var minimum = new Vec3(
+        double.MaxValue,
+        double.MaxValue,
+        double.MaxValue);
+
+    var maximum = new Vec3(
+        double.MinValue,
+        double.MinValue,
+        double.MinValue);
+
+    foreach (var mesh in model.Meshes)
+    {
+        for (var index = 0; index + 2 < mesh.Positions.Length; index += 3)
+        {
+            var position = new Vec3(
+                mesh.Positions[index],
+                mesh.Positions[index + 1],
+                mesh.Positions[index + 2]);
+
+            minimum = new Vec3(
+                Math.Min(minimum.X, position.X),
+                Math.Min(minimum.Y, position.Y),
+                Math.Min(minimum.Z, position.Z));
+
+            maximum = new Vec3(
+                Math.Max(maximum.X, position.X),
+                Math.Max(maximum.Y, position.Y),
+                Math.Max(maximum.Z, position.Z));
+        }
+    }
+
+    var size = maximum - minimum;
+
+    var longestSide = Math.Max(size.X, Math.Max(size.Y, size.Z));
+
+    if (longestSide <= 0)
+    {
+        throw new InvalidOperationException(
+            $"Model '{path}' contains no non-degenerate geometry.");
+    }
+
+    var scale = 30.0 / longestSide;
+
+    var center = (minimum + maximum) * .5;
+
+    var target = new Vec3(
+        27.0,
+        .15 + size.Y * scale * .5,
+        47.0);
+
+    Vec3 Place(Vec3 position)
+    {
+        return (position - center) * scale + target;
+    }
+
+    var triangles = new List<Triangle>();
+
+    foreach (var mesh in model.Meshes)
+    {
+        var material = mesh.MaterialIndex >= 0
+            && mesh.MaterialIndex < model.Materials.Count
+                ? model.Materials[mesh.MaterialIndex]
+                : null;
+
+        var color = material?.DiffuseColor ?? Vector3.One;
+
+        var albedo = color.X + color.Y + color.Z > .001
+            ? new Vec3(color.X, color.Y, color.Z)
+            : new Vec3(.8, .75, .7);
+
+        Vec3 Normal(int vertex)
+        {
+            var offset = vertex * 3;
+
+            if (offset + 2 >= mesh.Normals.Length)
+            {
+                return Vec3.Zero;
+            }
+
+            return new Vec3(
+                mesh.Normals[offset],
+                mesh.Normals[offset + 1],
+                mesh.Normals[offset + 2]);
+        }
+
+        for (var index = 0; index + 2 < mesh.Indices.Length; index += 3)
+        {
+            var i0 = (int)mesh.Indices[index];
+            var i1 = (int)mesh.Indices[index + 1];
+            var i2 = (int)mesh.Indices[index + 2];
+
+            var p0 = Place(new Vec3(
+                mesh.Positions[i0 * 3],
+                mesh.Positions[i0 * 3 + 1],
+                mesh.Positions[i0 * 3 + 2]));
+
+            var p1 = Place(new Vec3(
+                mesh.Positions[i1 * 3],
+                mesh.Positions[i1 * 3 + 1],
+                mesh.Positions[i1 * 3 + 2]));
+
+            var p2 = Place(new Vec3(
+                mesh.Positions[i2 * 3],
+                mesh.Positions[i2 * 3 + 1],
+                mesh.Positions[i2 * 3 + 2]));
+
+            var faceNormal = Vec3.Normalize(
+                Vec3.Cross(p1 - p0, p2 - p0));
+
+            var n0 = TryNormalize(Normal(i0), faceNormal);
+            var n1 = TryNormalize(Normal(i1), faceNormal);
+            var n2 = TryNormalize(Normal(i2), faceNormal);
+
+            triangles.Add(new Triangle(
+                p0,
+                p1,
+                p2,
+                n0,
+                n1,
+                n2,
+                albedo));
+        }
+    }
+
+    if (triangles.Count == 0)
+    {
+        throw new InvalidOperationException(
+            $"Model '{path}' produced no triangles.");
+    }
+
+    Console.WriteLine(
+        $"  Imported '{model.Name}': {model.Meshes.Count} mesh(es), "
+        + $"{triangles.Count} triangles, "
+        + $"scaled {scale:F4}x to a 30-unit longest side.");
+
+    return new TriangleMesh(triangles.ToArray());
+}
+
+Vec3 TryNormalize(Vec3 value, Vec3 fallback)
+{
+    var lengthSquared = Vec3.Dot(value, value);
+
+    return lengthSquared > 1e-12
+        ? value / Math.Sqrt(lengthSquared)
+        : fallback;
+}
+
+// Measures one full pass at 64x36 on all logical cores, so the
+// resolution prompt can show a time estimate derived from this
+// machine's measured per-pass cost (scaled by pixel count and pass
+// count). The calibration uses the same scene and camera convention
+// as the real render; its samples are discarded. 64x36 is 16:9, so
+// its camera basis matches the five offered resolutions.
+
+double MeasurePassSeconds()
+{
+    const int calibrationWidth = 64;
+
+    const int calibrationHeight = 36;
+
+    var calibrationRight = new Vec3(
+        calibrationWidth * .5135 / calibrationHeight);
+
+    var calibrationUp = Vec3.Normalize(
+        Vec3.Cross(calibrationRight, cameraDirection)) * .5135;
+
+    var calibrationAccumulator =
+        new Vec3[calibrationWidth * calibrationHeight * 4];
+
+    var nextColumn = -1;
+
+    var workers = new Thread[Environment.ProcessorCount];
+
+    var calibrationStopwatch =
+        System.Diagnostics.Stopwatch.StartNew();
+
+    for (var workerIndex = 0; workerIndex < workers.Length; ++workerIndex)
+    {
+        var worker = workerIndex;
+
+        workers[workerIndex] = new Thread(
+            () =>
+            {
+                var state = 0x9E3779B97F4A7C15UL
+                    ^ (ulong)(uint)(worker * 1013904223u + 40503u);
+
+                int column;
+
+                while ((column = Interlocked.Increment(ref nextColumn))
+                    < calibrationWidth)
+                {
+                    for (var row = 0; row < calibrationHeight; ++row)
+                    {
+                        var pixel = row * calibrationWidth + column;
+
+                        var smallY = calibrationHeight - 1 - row;
+
+                        var stratum = pixel * 4;
+
+                        for (var subY = 0; subY < 2; ++subY)
+                        {
+                            for (var subX = 0; subX < 2; ++subX)
+                            {
+                                var r1 = 2 * Random(ref state);
+                                var r2 = 2 * Random(ref state);
+
+                                var tentX = r1 < 1
+                                    ? Math.Sqrt(r1) - 1
+                                    : 1 - Math.Sqrt(2 - r1);
+
+                                var tentY = r2 < 1
+                                    ? Math.Sqrt(r2) - 1
+                                    : 1 - Math.Sqrt(2 - r2);
+
+                                var filmX = ((subX + .5 + tentX) / 2
+                                    + column) / calibrationWidth - .5;
+
+                                var filmY = ((subY + .5 + tentY) / 2
+                                    + smallY) / calibrationHeight - .5;
+
+                                var direction = calibrationRight * filmX
+                                    + calibrationUp * filmY
+                                    + cameraDirection;
+
+                                calibrationAccumulator[
+                                    stratum + subY * 2 + subX]
+                                    += Radiance(
+                                        new Ray(
+                                            cameraOrigin + direction * 140,
+                                            Vec3.Normalize(direction)),
+                                        0,
+                                        false,
+                                        ref state);
+                            }
+                        }
+                    }
+                }
+            },
+            64 * 1024 * 1024)
+        {
+            IsBackground = true,
+            Name = $"JOT-RayDemo-Calibration-{workerIndex}",
+        };
+
+        workers[workerIndex].Start();
+    }
+
+    foreach (var worker in workers)
+    {
+        worker.Join();
+    }
+
+    return Math.Max(calibrationStopwatch.Elapsed.TotalSeconds, 0.001);
+}
+
+// Terminal-first setup: the scene and all parameters are chosen
+// before any window exists. The five standard resolutions are all
+// 16:9, matching the smallpt camera's aspect convention.
+
+string Ask(string prompt, string defaultValue)
+{
+    Console.Write(prompt);
+
+    var line = Console.ReadLine();
+
+    if (line is null)
+    {
+        throw new InvalidOperationException(
+            "Input ended before the render setup completed.");
+    }
+
+    line = line.Trim();
+
+    return line.Length == 0 ? defaultValue : line;
+}
+
+int AskInt(string prompt, int minimum, int maximum, int defaultValue)
+{
+    while (true)
+    {
+        var line = Ask(prompt, defaultValue.ToString());
+
+        if (int.TryParse(line, out var value)
+            && value >= minimum
+            && value <= maximum)
+        {
+            return value;
+        }
+
+        Console.WriteLine(
+            $"Enter a number from {minimum} to {maximum}.");
+    }
+}
+
+string FormatSeconds(double seconds)
+{
+    if (seconds < 60)
+    {
+        return $"{seconds:F1} s";
+    }
+
+    if (seconds < 3600)
+    {
+        return $"{seconds / 60:F1} min";
+    }
+
+    return $"{seconds / 3600:F1} h";
+}
+
+if (interactiveMode)
+{
+    Console.WriteLine("JOT.NET RayDemo - interactive render setup");
+    Console.WriteLine();
+    Console.WriteLine("Scene:");
+    Console.WriteLine(
+        "  1 - Default smallpt Cornell box (mirror and glass spheres)");
+    Console.WriteLine(
+        "  2 - Cornell box with an imported triangle model "
+        + "(BVH, replaces the mirror sphere)");
+
+    var sceneChoice = AskInt("Scene choice [1]: ", 1, 2, 1);
+
+    if (sceneChoice == 2 && modelPath is null)
+    {
+        modelPath = "assets/models/glTF/cow.glb";
+    }
+
+    Console.WriteLine();
+    Console.WriteLine(
+        "Each pass adds one sample per subpixel, so the pass budget");
+    Console.WriteLine("is the samples-per-subpixel count.");
+    samplesPerSubPixel = AskInt(
+        "Passes (samples per subpixel) [250]: ",
+        1,
+        100000,
+        250);
+
+    Console.WriteLine();
+    Console.WriteLine(
+        "Measuring one pass at 64x36 on all logical cores...");
+
+    var calibrationSeconds = MeasurePassSeconds();
+
+    Console.WriteLine(
+        $"Measured {calibrationSeconds:F3} s per pass at 64x36.");
+
+    var resolutions = new (int Width, int Height)[]
+    {
+        (320, 180),
+        (640, 360),
+        (960, 540),
+        (1280, 720),
+        (1920, 1080),
+    };
+
+    Console.WriteLine();
+    Console.WriteLine($"Resolution (passes: {samplesPerSubPixel}):");
+
+    for (var index = 0; index < resolutions.Length; ++index)
+    {
+        var (candidateWidth, candidateHeight) = resolutions[index];
+
+        var perPass = calibrationSeconds
+            * (candidateWidth * (double)candidateHeight)
+            / (64 * 36);
+
+        var total = perPass * samplesPerSubPixel;
+
+        Console.WriteLine(
+            $"  {index + 1} - {candidateWidth}x{candidateHeight}  "
+            + $"(~{FormatSeconds(perPass)}/pass, "
+            + $"~{FormatSeconds(total)} total)");
+    }
+
+    Console.WriteLine(
+        "Estimates scale linearly with pixel count; actual time can");
+    Console.WriteLine(
+        "differ, especially when the accumulator exceeds cache.");
+
+    var resolutionChoice = AskInt(
+        "Resolution choice [2]: ",
+        1,
+        resolutions.Length,
+        2);
+
+    width = resolutions[resolutionChoice - 1].Width;
+    height = resolutions[resolutionChoice - 1].Height;
+
+    Console.WriteLine();
+    Console.WriteLine(
+        $"Rendering {width}x{height} with {samplesPerSubPixel} passes; "
+        + "the window opens only after the image is complete.");
+}
+else
+{
+    Console.WriteLine(
+        $"Rendering {width}x{height}, {samplesPerSubPixel} samples per "
+        + $"subpixel ({samplesPerSubPixel * 4} per pixel), displayed in a "
+        + $"{windowWidth}x{windowHeight} window.");
+}
+
+// Load the optional model after the interactive scene choice so the
+// calibration pass measures the same geometry as the final render.
+
+if (modelPath is not null)
+{
+    var resolvedModelPath = ResolveModelPath(modelPath);
+
+    Console.WriteLine($"Loading model: {resolvedModelPath}");
+
+    sceneMesh = LoadModelScene(resolvedModelPath);
+
+    includeMirrorSphere = false;
+
+    Console.WriteLine(
+        $"  BVH: {sceneMesh.TriangleCount} triangles "
+        + $"({sceneMesh.NodeCount} nodes).");
+}
+
+// The smallpt camera basis follows the chosen resolution's aspect.
+
+var cameraRight = new Vec3(width * .5135 / height);
+var cameraUp = Vec3.Normalize(
+    Vec3.Cross(cameraRight, cameraDirection)) * .5135;
 
 // Progressive accumulation: one Vec3 radiance sum per stratum (four
 // strata per pixel, rows bottom to top).
@@ -586,6 +1144,8 @@ for (var threadIndex = 0; threadIndex < threadCount; ++threadIndex)
 // release and exit; being background threads they never block the
 // process on the way out.
 
+Exception? renderFailure = null;
+
 ThreadPool.QueueUserWorkItem(
     _ =>
     {
@@ -611,6 +1171,10 @@ ThreadPool.QueueUserWorkItem(
 
                 nextColumn = -1;
             }
+        }
+        catch (Exception exception)
+        {
+            renderFailure = exception;
         }
         finally
         {
@@ -649,17 +1213,51 @@ Ray SubPixelRay(
         Vec3.Normalize(direction));
 }
 
-// Display: a fullscreen quad textured with the current mean of the
+// Interactive mode renders every pass before the window exists: the
+// terminal is the only output until the image is complete. The
+// display stopwatch restarts here so --seconds limits the display,
+// not the render. Progressive mode (any command-line flags without
+// --interactive) keeps the live preview below.
+
+if (interactiveMode)
+{
+    renderCompleted.Wait();
+
+    var failure = Volatile.Read(ref renderFailure);
+
+    if (failure is not null)
+    {
+        throw new InvalidOperationException(
+            "The render failed.",
+            failure);
+    }
+
+    Console.WriteLine(
+        $"Render complete in {stopwatch.Elapsed.TotalSeconds:F1}s "
+        + $"({passTarget} passes).");
+
+    stopwatch.Restart();
+
+    Console.WriteLine(
+        "Displaying the finished image; press Escape to close.");
+}
+
+// Display: a fullscreen quad textured with the final mean of the
 // accumulator, tone mapped exactly like smallpt's toInt (clamp,
 // gamma 2.2). The accumulator rows run bottom to top and GL texture
 // uploads interpret the first row as v = 0, the quad's bottom edge,
 // so rows map straight. The window starts at 1280x720 (the Core
-// Template size) while the tracer renders at 640x360 by default; the
-// quad upscales to the live framebuffer and the viewport follows
-// window resizes.
+// Template size) while the tracer renders at a smaller resolution by
+// default; the quad upscales to the live framebuffer and the
+// viewport follows window resizes.
 
 var window = new SilkWindow(
-    "JOT.NET RayDemo — smallpt Cornell box",
+    interactiveMode
+        ? $"JOT.NET RayDemo — smallpt Cornell box"
+            + (sceneMesh is null ? string.Empty : " + model")
+            + $" ({width}x{height}, {passTarget} passes)"
+        : "JOT.NET RayDemo — smallpt Cornell box"
+            + (sceneMesh is null ? string.Empty : " + model"),
     windowWidth,
     windowHeight);
 
@@ -748,6 +1346,15 @@ void BakeChannel(
 
 window.Run((currentWindow, deltaTime) =>
 {
+    var failure = Volatile.Read(ref renderFailure);
+
+    if (failure is not null)
+    {
+        throw new InvalidOperationException(
+            "The render failed.",
+            failure);
+    }
+
     if (displayProgram is null)
     {
         displayProgram = currentWindow.Graphics.CreateShaderProgram(
@@ -811,10 +1418,10 @@ window.Run((currentWindow, deltaTime) =>
         currentWindow.Graphics.DrawTriangles(quadBuffer!);
     }
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Escape)
+    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.Escape)
         || (frameLimit >= 0 && ++frameCount >= frameLimit)
         || (secondsLimit >= 0 && stopwatch.Elapsed.TotalSeconds >= secondsLimit)
-        || Volatile.Read(ref passCount) >= passTarget)
+        || (!interactiveMode && Volatile.Read(ref passCount) >= passTarget))
     {
         Console.WriteLine(
             $"Closed at pass {Volatile.Read(ref passCount)}/{passTarget}.");
@@ -824,6 +1431,427 @@ window.Run((currentWindow, deltaTime) =>
         currentWindow.Close();
     }
 });
+
+// One scene hit shared by spheres and triangles. IsLamp marks the
+// smallpt luminaire so explicit light sampling can accept only it on
+// a shadow ray.
+
+internal readonly record struct Hit(
+    Vec3 Position,
+    Vec3 Normal,
+    Vec3 Emission,
+    Vec3 Albedo,
+    Brdf Brdf,
+    bool IsLamp);
+
+// One diffuse triangle with per-vertex normals for smooth shading.
+
+internal readonly record struct Triangle(
+    Vec3 V0,
+    Vec3 V1,
+    Vec3 V2,
+    Vec3 N0,
+    Vec3 N1,
+    Vec3 N2,
+    Vec3 Albedo);
+
+// One BVH node: bounds plus either two child indices or a triangle
+// range. Leaves carry Count > 0; interior nodes carry Start = 0.
+
+internal readonly record struct BvhNode(
+    Vec3 Min,
+    Vec3 Max,
+    int Left,
+    int Right,
+    int Start,
+    int Count)
+{
+    public bool IsLeaf => Count > 0;
+}
+
+// Demo-local bounding volume hierarchy over an imported triangle
+// mesh. Construction is a median split on the widest centroid axis;
+// traversal is an explicit stack of node indices with a slab test
+// against each node's bounds. Möller–Trumbore supplies the hit point,
+// barycentrics and interpolated normal.
+
+internal sealed class TriangleMesh
+{
+    private const double Epsilon = 1e-4;
+
+    private const int LeafSize = 4;
+
+    private readonly Triangle[] _triangles;
+
+    private readonly int[] _indices;
+
+    private readonly BvhNode[] _nodes;
+
+    public TriangleMesh(Triangle[] triangles)
+    {
+        ArgumentNullException.ThrowIfNull(triangles);
+
+        if (triangles.Length == 0)
+        {
+            throw new ArgumentException(
+                "A triangle mesh needs at least one triangle.",
+                nameof(triangles));
+        }
+
+        _triangles = triangles;
+        _indices = new int[triangles.Length];
+
+        for (var index = 0; index < _indices.Length; ++index)
+        {
+            _indices[index] = index;
+        }
+
+        var nodes = new List<BvhNode>();
+
+        Build(nodes, 0, _indices.Length);
+
+        _nodes = nodes.ToArray();
+    }
+
+    public int TriangleCount => _triangles.Length;
+
+    public int NodeCount => _nodes.Length;
+
+    public bool TryIntersect(
+        in Ray ray,
+        double maxDistance,
+        out double distance,
+        out Hit hit)
+    {
+        distance = maxDistance;
+        hit = default;
+
+        if (_nodes.Length == 0)
+        {
+            return false;
+        }
+
+        var found = false;
+
+        Span<int> stack = stackalloc int[64];
+
+        var stackCount = 0;
+
+        stack[stackCount++] = 0;
+
+        while (stackCount > 0)
+        {
+            var node = _nodes[stack[--stackCount]];
+
+            if (!IntersectsBounds(node, ray, distance))
+            {
+                continue;
+            }
+
+            if (node.IsLeaf)
+            {
+                for (var index = node.Start;
+                    index < node.Start + node.Count;
+                    ++index)
+                {
+                    if (TryHitTriangle(
+                        _triangles[_indices[index]],
+                        ray,
+                        distance,
+                        out var triangleDistance,
+                        out var triangleHit))
+                    {
+                        distance = triangleDistance;
+                        hit = triangleHit;
+                        found = true;
+                    }
+                }
+            }
+            else
+            {
+                if (stackCount + 2 > stack.Length)
+                {
+                    throw new InvalidOperationException(
+                        "The triangle BVH traversal stack overflowed.");
+                }
+
+                stack[stackCount++] = node.Left;
+                stack[stackCount++] = node.Right;
+            }
+        }
+
+        return found;
+    }
+
+    private int Build(
+        List<BvhNode> nodes,
+        int start,
+        int count)
+    {
+        var minimum = new Vec3(
+            double.MaxValue,
+            double.MaxValue,
+            double.MaxValue);
+
+        var maximum = new Vec3(
+            double.MinValue,
+            double.MinValue,
+            double.MinValue);
+
+        for (var index = start; index < start + count; ++index)
+        {
+            var triangle = _triangles[_indices[index]];
+
+            minimum = Min(minimum, triangle.V0);
+            minimum = Min(minimum, triangle.V1);
+            minimum = Min(minimum, triangle.V2);
+
+            maximum = Max(maximum, triangle.V0);
+            maximum = Max(maximum, triangle.V1);
+            maximum = Max(maximum, triangle.V2);
+        }
+
+        var nodeIndex = nodes.Count;
+
+        nodes.Add(default);
+
+        if (count <= LeafSize)
+        {
+            nodes[nodeIndex] = new BvhNode(
+                minimum,
+                maximum,
+                -1,
+                -1,
+                start,
+                count);
+
+            return nodeIndex;
+        }
+
+        var centroidMinimum = new Vec3(
+            double.MaxValue,
+            double.MaxValue,
+            double.MaxValue);
+
+        var centroidMaximum = new Vec3(
+            double.MinValue,
+            double.MinValue,
+            double.MinValue);
+
+        for (var index = start; index < start + count; ++index)
+        {
+            var centroid = Centroid(_triangles[_indices[index]]);
+
+            centroidMinimum = Min(centroidMinimum, centroid);
+            centroidMaximum = Max(centroidMaximum, centroid);
+        }
+
+        var extent = centroidMaximum - centroidMinimum;
+
+        var axis = extent.X > extent.Y
+            ? extent.X > extent.Z ? 0 : 2
+            : extent.Y > extent.Z ? 1 : 2;
+
+        Array.Sort(
+            _indices,
+            start,
+            count,
+            Comparer<int>.Create(
+                (left, right) => Axis(
+                    Centroid(_triangles[left]),
+                    axis).CompareTo(Axis(
+                        Centroid(_triangles[right]),
+                        axis))));
+
+        var middle = start + count / 2;
+
+        var leftChild = Build(nodes, start, middle - start);
+
+        var rightChild = Build(nodes, middle, start + count - middle);
+
+        nodes[nodeIndex] = new BvhNode(
+            minimum,
+            maximum,
+            leftChild,
+            rightChild,
+            0,
+            0);
+
+        return nodeIndex;
+    }
+
+    private static bool IntersectsBounds(
+        in BvhNode node,
+        in Ray ray,
+        double maxDistance)
+    {
+        var minimum = 0.0;
+
+        var maximum = maxDistance;
+
+        return IntersectsSlab(
+                ray.Origin.X,
+                ray.Direction.X,
+                node.Min.X,
+                node.Max.X,
+                ref minimum,
+                ref maximum)
+            && IntersectsSlab(
+                ray.Origin.Y,
+                ray.Direction.Y,
+                node.Min.Y,
+                node.Max.Y,
+                ref minimum,
+                ref maximum)
+            && IntersectsSlab(
+                ray.Origin.Z,
+                ray.Direction.Z,
+                node.Min.Z,
+                node.Max.Z,
+                ref minimum,
+                ref maximum);
+    }
+
+    private static bool IntersectsSlab(
+        double origin,
+        double direction,
+        double minimum,
+        double maximum,
+        ref double near,
+        ref double far)
+    {
+        if (Math.Abs(direction) < 1e-12)
+        {
+            return origin >= minimum && origin <= maximum;
+        }
+
+        var inverse = 1.0 / direction;
+
+        var first = (minimum - origin) * inverse;
+
+        var second = (maximum - origin) * inverse;
+
+        if (first > second)
+        {
+            (first, second) = (second, first);
+        }
+
+        near = Math.Max(near, first);
+
+        far = Math.Min(far, second);
+
+        return far >= near;
+    }
+
+    private static bool TryHitTriangle(
+        in Triangle triangle,
+        in Ray ray,
+        double maxDistance,
+        out double distance,
+        out Hit hit)
+    {
+        distance = maxDistance;
+        hit = default;
+
+        var edge1 = triangle.V1 - triangle.V0;
+
+        var edge2 = triangle.V2 - triangle.V0;
+
+        var p = Vec3.Cross(ray.Direction, edge2);
+
+        var determinant = Vec3.Dot(edge1, p);
+
+        if (Math.Abs(determinant) < 1e-12)
+        {
+            return false;
+        }
+
+        var inverse = 1.0 / determinant;
+
+        var offset = ray.Origin - triangle.V0;
+
+        var u = Vec3.Dot(offset, p) * inverse;
+
+        if (u is < 0 or > 1)
+        {
+            return false;
+        }
+
+        var q = Vec3.Cross(offset, edge1);
+
+        var v = Vec3.Dot(ray.Direction, q) * inverse;
+
+        if (v < 0 || u + v > 1)
+        {
+            return false;
+        }
+
+        var candidate = Vec3.Dot(edge2, q) * inverse;
+
+        if (candidate <= Epsilon || candidate >= maxDistance)
+        {
+            return false;
+        }
+
+        var normal = TryNormalize(
+            triangle.N0 * (1 - u - v)
+                + triangle.N1 * u
+                + triangle.N2 * v,
+            Vec3.Normalize(Vec3.Cross(edge1, edge2)));
+
+        distance = candidate;
+
+        hit = new Hit(
+            ray.Origin + ray.Direction * candidate,
+            normal,
+            Vec3.Zero,
+            triangle.Albedo,
+            Brdf.Diffuse,
+            false);
+
+        return true;
+    }
+
+    private static Vec3 Centroid(Triangle triangle)
+    {
+        return (triangle.V0 + triangle.V1 + triangle.V2) / 3.0;
+    }
+
+    private static Vec3 TryNormalize(Vec3 value, Vec3 fallback)
+    {
+        var lengthSquared = Vec3.Dot(value, value);
+
+        return lengthSquared > 1e-12
+            ? value / Math.Sqrt(lengthSquared)
+            : fallback;
+    }
+
+    private static double Axis(Vec3 value, int axis)
+    {
+        return axis switch
+        {
+            0 => value.X,
+            1 => value.Y,
+            _ => value.Z,
+        };
+    }
+
+    private static Vec3 Min(Vec3 left, Vec3 right)
+    {
+        return new Vec3(
+            Math.Min(left.X, right.X),
+            Math.Min(left.Y, right.Y),
+            Math.Min(left.Z, right.Z));
+    }
+
+    private static Vec3 Max(Vec3 left, Vec3 right)
+    {
+        return new Vec3(
+            Math.Max(left.X, right.X),
+            Math.Max(left.Y, right.Y),
+            Math.Max(left.Z, right.Z));
+    }
+}
 
 // One Cornell box participant: a sphere with emission, albedo and a
 // BRDF class. Walls are spheres of radius 1e5, as in smallpt.

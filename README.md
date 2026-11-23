@@ -23,8 +23,11 @@ JOT.NET is currently **experimental and not production ready**. Current prioriti
 - Engine architecture established (Infrastructure + Core layers)
 - Infrastructure layer implemented and runtime-validated
 - Core engine systems (Math, Rendering, Audio) implemented and runtime-validated
-- Next: Core Template validation, then the Toolkits layer
-- Planned: a Wolfenstein-style 2.5D raycasting FPS level demo (buildable on the completed Core + Infrastructure layers; enemy and gun sprite art is already in the asset library under `assets/2dot5D/`) and a full-stack 3D FPS level demo once all layers are complete; later Toolkits/Framework features (ECS, Physics, Scenes, Assets) will migrate the demos' hand-rolled gameplay plumbing without redesigning their renderers. RayDemo is also planned to gain a terminal-first interactive render setup: the terminal asks whether to render the default scene (spheres, pyramid, cone, and cube) or a model chosen from `assets/models/`, then the parameters — resolution as five standard choices with a time estimate per choice — and the window shows the finished image only after all passes complete.
+- Core Template validation is complete (Steps 1-9 closed 2026-11-23; only the human-keypress AudioDemo early-stop check remains as a documented manual follow-up); the three pre-Toolkits common-layer steps are implemented and runtime-validated
+- RayDemo now has a terminal-first interactive render setup: the terminal asks for the pass budget and one of five standard resolutions with measured time estimates, then renders every pass before opening the window, which shows only the finished image. The optional second scene imports an assets/models triangle mesh and renders it through a demo-local BVH with Möller–Trumbore intersection.
+- VoxelEditor provides a Minecraft-style construction world with mouse look, WASD flying, wheel material selection, left-place/right-remove editing, and lossless text glTF 2.0 save/load (`.gltf` plus `.bin`).
+- Completed pre-Phase 3 steps (no Toolkits/Framework dependency): (1) mouse input in the Silk input context, (2) RayDemo triangle-mesh + BVH rendering, and (3) the VoxelEditor that saves text glTF 2.0 (`.gltf`, non-binary) and reloads it for further editing. The written file is also imported through Assimp in the demo's headless self-test.
+- Planned: a Wolfenstein-style 2.5D raycasting FPS level demo (buildable on the completed Core + Infrastructure layers; enemy and gun sprite art is already in the asset library under `assets/2dot5D/`) and a full-stack 3D FPS level demo once all layers are complete; later Toolkits/Framework features (ECS, Physics, Scenes, Assets) will migrate the demos' hand-rolled gameplay plumbing without redesigning their renderers.
 - Networking architecture prepared for later MMO support
 
 ---
@@ -246,7 +249,15 @@ Path Tracing (RayDemo) - runtime-validated:
 - [x] smallpt-faithful CPU Monte Carlo path tracer (modified Cornell box, GI, diffuse/specular/glass BRDFs, explicit light sampling, tent antialiasing, Russian roulette).
 - [x] Tracing runs on dedicated big-stack threads striped over all logical cores, one pass at a time (passes advance ~8.6 s at the default 640x360).
 - [x] The image renders live in a 1280x720 engine window (the 640x360 render upscales to fill it); no disk output; Escape closes it, and it auto-closes at the pass budget.
-- [x] `dotnet run --project src/demos/RayDemo` flags: `--width/--height/--samples/--frames/--seconds` plus `--window-width/--window-height`.
+- [x] Optional `--model <path>` renders an imported triangle mesh through a demo-local BVH (Möller–Trumbore intersection, median-split construction, slab traversal) and shades its material diffuse colors; interactive scene 2 selects `assets/models/glTF/cow.glb` by default.
+- [x] `dotnet run --project src/demos/RayDemo` flags: `--width/--height/--samples/--frames/--seconds` plus `--window-width/--window-height` and `--model <path>`.
+
+Voxel editing (VoxelEditor) - runtime-validated:
+- [x] Sparse block grid with left-click placement, right-click removal, center-screen ray/AABB picking, and a target outline.
+- [x] Flying first-person camera: TAB or a click captures the mouse, WASD moves, SPACE/SHIFT fly up/down; the wheel or 1-6 selects the six block materials.
+- [x] F5 saves text glTF 2.0 (`.gltf` JSON plus a sidecar `.bin`) and F9 reloads it; the exact grid is stored in standard glTF `extras` so enclosed blocks survive the round trip.
+- [x] `--self-test` runs headlessly: export, reload equality, sidecar presence, and Assimp import of every visible triangle all pass.
+- [x] `dotnet run --project src/demos/VoxelEditor` flags: `--file <path>`, `--load`, `--frames`, `--seconds`, `--self-test`.
 
 Raycasting (RayCastDemo) - runtime-validated:
 - [x] Wolfenstein-style 2.5D raycasting (per-column DDA walk, textured y-side-shaded wall slices - cement, concrete, brick - with flat colors retired).
@@ -260,6 +271,26 @@ Raycasting (RayCastDemo) - runtime-validated:
 - [x] The demo starts in a 1280x720 window and renders at 640x360 by default, upscaling to fill the live framebuffer on resize.
 - [x] `dotnet run --project src/demos/RayCastDemo` flags: `--width/--height/--frames/--seconds` plus `--window-width/--window-height`, `--autofire` and `--weapon 0|1|2` (headless validation aids for the combat loop and the weapon sheets).
 
+Pre-Phase 3 common-layer checklists:
+
+Mouse input (Infrastructure.Silk):
+- [x] IInputContext exposes a mouse device with position, held buttons, one-shot button edges, a per-frame wheel delta, and cursor capture for mouse look.
+- [x] Mouse frame state clears in SilkInputContext.EndFrame alongside the keyboard latch.
+- [x] Existing keyboard-only demos run unchanged.
+
+RayDemo triangle meshes (RayDemo):
+- [x] Möller–Trumbore triangle intersection and a BVH exist in the demo-local tracer.
+- [x] A model from `assets/models` imports through Assimp and renders through the BVH with its material diffuse color.
+- [x] The original Cornell-box run and a model run both exit cleanly.
+
+Voxel editor (VoxelEditor):
+- [x] First-person keyboard + mouse block placement and removal on a grid.
+- [x] Wheel selects the block material; the targeted cell updates.
+- [x] Text glTF 2.0 export writes `.gltf` plus `.bin`, and Assimp imports the result.
+- [x] Save → load restores the exact voxel grid for further editing.
+
+Validation evidence (2026-11-23): full solution build 0 errors; CoreMathSmoke all checks pass; CoreTemplate --frames 5 exits 0; RayDemo default and `--model assets/models/obj/sphere.obj` one-pass runs exit 0; RayCastDemo --frames 5 exits 0; VoxelEditor --frames 5 exits 0, a quick Escape tap exits 0, and `--self-test` reports 160 blocks, 744 visible-face triangles, exact reload equality, and 744 Assimp triangles.
+
 [Back to Table of Contents](#toc)
 
 ---
@@ -272,6 +303,8 @@ To launch a project:
 dotnet run --project src/templates/CoreTemplate
 # PR
 dotnet run --project src/templates/FullTemplate
+# Minecraft-style voxel editor and text glTF round trip
+dotnet run --project src/demos/VoxelEditor
 ```
 
 [Back to Table of Contents](#toc)

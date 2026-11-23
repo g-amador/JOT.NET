@@ -131,9 +131,9 @@ public sealed class SilkWindow : IWindow
 
         _update?.Invoke(this, deltaTime);
 
-        // Snapshot the held keys after the frame so the next frame can
-        // report key-down transitions through WasKeyPressed.
-        _input?.CaptureFrameState();
+        // Clear the latched key-down edges after the frame so the next
+        // frame reports only presses that happen after this one.
+        _input?.EndFrame();
     }
 
     /// <summary>

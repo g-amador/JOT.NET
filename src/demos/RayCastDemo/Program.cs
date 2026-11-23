@@ -2273,7 +2273,7 @@ window.Run((currentWindow, deltaTime) =>
 
     ++frameCount;
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Escape)
+    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.Escape)
         || (frameLimit >= 0 && frameCount >= frameLimit)
         || (secondsLimit >= 0 && stopwatch.Elapsed.TotalSeconds >= secondsLimit))
     {

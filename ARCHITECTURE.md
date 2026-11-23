@@ -9,6 +9,7 @@ JOT.NET/
 ├── assets/
 │   ├── HOG2/                       # Benchmark maps for pathfinding research
 │   ├── 2dot5D/                      # 2.5D FPS sprites (enemy animation frames, gun sprites)
+│   ├── images/                      # Documentation and presentation images
 │   ├── maps/                       # Plain-text grid maps (RayCastDemo)
 │   │   └── raycast01.map
 │   ├── models/                     # Wavefront OBJ (.obj) + glTF 2 (.gltf/.glb) library
@@ -72,9 +73,19 @@ JOT.NET/
     │   ├── RayCastDemo/
     │   │   ├── RayCastDemo.csproj
     │   │   └── Program.cs
-    │   └── RayDemo/
-    │       ├── RayDemo.csproj
-    │       └── Program.cs
+    │   ├── RayDemo/
+    │   │   ├── RayDemo.csproj
+    │   │   └── Program.cs
+    │   └── VoxelEditor/
+    │       ├── VoxelEditor.csproj
+    │       ├── Program.cs
+    │       ├── VoxelGeometry.cs
+    │       ├── VoxelGltfExporter.cs
+    │       ├── VoxelGltfImporter.cs
+    │       └── VoxelWorld.cs
+    ├── docs/
+    │   ├── incremental-fluids/
+    │   └── presentation/
     ├── templates/
     │   ├── CoreTemplate/
     │   │   ├── CoreTemplate.csproj
@@ -116,6 +127,8 @@ JOT.NET/
     │   │   │   │   ├── ICamera.cs
     │   │   │   │   ├── OrthographicCamera.cs
     │   │   │   │   └── PerspectiveCamera.cs
+    │   │   │   ├── Lights/
+    │   │   │   │   └── DirectionalLight.cs
     │   │   │   ├── Materials/
     │   │   │   │   └── IMaterial.cs
     │   │   │   ├── Meshes/
@@ -124,6 +137,10 @@ JOT.NET/
     │   │   │   ├── Renderers/
     │   │   │   │   ├── IRenderer.cs
     │   │   │   │   └── SimpleRenderer.cs
+    │   │   │   ├── Sky/
+    │   │   │   │   ├── SkyBox.cs
+    │   │   │   │   ├── SkyDome.cs
+    │   │   │   │   └── SkyMode.cs
     │   │   │   └── Textures/
     │   │   │       └── ITexture.cs
     │   │   └── JOT.Core.Util/
@@ -172,9 +189,12 @@ JOT.NET/
     │   │       ├── Input/
     │   │       │   ├── IInputContext.cs
     │   │       │   ├── IKeyboard.cs
+    │   │       │   ├── IMouse.cs
     │   │       │   ├── KeyCode.cs
+    │   │       │   ├── MouseButton.cs
     │   │       │   ├── SilkInputContext.cs
-    │   │       │   └── SilkKeyboard.cs
+    │   │       │   ├── SilkKeyboard.cs
+    │   │       │   └── SilkMouse.cs
     │   │       ├── Timing/
     │   │       │   ├── ITimer.cs
     │   │       │   └── SilkTimer.cs
@@ -209,12 +229,29 @@ Validation and display conventions:
   failure; it adds no engine code.
 - The keyboard contract separates held input (`IsKeyPressed`, for
   movement and firing) from one-shot input (`WasKeyPressed`, for
-  toggles and weapon selection). SilkWindow snapshots the mapped keys
-  after every update so a held key cannot flip a toggle once per frame.
+  toggles and weapon selection). Key-down edges are latched from the
+  backend's press events and cleared at the end of each frame, so one
+  physical press reports exactly one edge even when it is released
+  between frames, and backend auto-repeat never produces extra edges.
 - `IWindow.Width`/`Height` report the live framebuffer size and the
   window border is resizable. Templates and demos set their viewport
   (and camera aspect, where one exists) from that size every frame, so
   maximizing or resizing fills the whole display.
+- Completed pre-Phase 3 common-layer steps (no Toolkits or Framework
+  dependency; implemented and runtime-validated 2026-11-23):
+  - Mouse input in the Silk input context: `IInputContext.Mouse`
+    exposes position, held and one-shot buttons, a per-frame wheel
+    delta, and cursor capture for first-person look, with frame state
+    cleared by `EndFrame` alongside the keyboard latch.
+  - RayDemo triangle meshes: the demo-local tracer has
+    Möller–Trumbore triangle intersection and a BVH, imports an
+    `assets/models` model through the Assimp glue, and maps material
+    diffuse colors while keeping the sphere-only Cornell box as the
+    default scene.
+  - Voxel editor: a keyboard-and-mouse block construction demo that
+    exports text glTF 2.0 (`.gltf` plus `.bin`) demo-locally and
+    reloads the grid for further editing; Assimp validates the written
+    file, and the exact grid is restored by a demo-local reader.
 
 # Layer Dependencies
 

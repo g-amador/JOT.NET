@@ -7,11 +7,20 @@ namespace JOT.Infrastructure.Silk.Input;
 /// <summary>
 /// Adapts a Silk.NET keyboard to the JOT keyboard interface.
 /// </summary>
+/// <remarks>
+/// Held state is polled from the backend, while key-down edges are
+/// latched from the backend's press events. Latching makes one
+/// physical press report exactly one edge, no matter how many frames
+/// it spans and even when the key is released again before the next
+/// frame runs. GLFW raises its press event only for the initial
+/// transition (never for auto-repeat), so holding a key cannot flip a
+/// toggle several times.
+/// </remarks>
 internal sealed class SilkKeyboard : IKeyboard
 {
     private readonly SilkKeyboardDevice _keyboard;
 
-    private readonly HashSet<SilkKey> _keysDownLastFrame = new();
+    private readonly HashSet<SilkKey> _keysPressedThisFrame = [];
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SilkKeyboard"/> class.
@@ -21,6 +30,8 @@ internal sealed class SilkKeyboard : IKeyboard
     {
         ArgumentNullException.ThrowIfNull(keyboard);
         _keyboard = keyboard;
+
+        _keyboard.KeyDown += OnKeyDown;
     }
 
     /// <inheritdoc />
@@ -32,31 +43,27 @@ internal sealed class SilkKeyboard : IKeyboard
     /// <inheritdoc />
     public bool WasKeyPressed(JotKeyCode key)
     {
-        return IsKeyPressed(key)
-            && !_keysDownLastFrame.Contains(Resolve(key));
+        return _keysPressedThisFrame.Contains(Resolve(key));
     }
 
     /// <summary>
-    /// Captures the held state at the end of a frame so the next frame
-    /// can report key-down transitions.
+    /// Clears the latched key-down edges at the end of a frame so the
+    /// next frame starts from a clean slate.
     /// </summary>
-    internal void CaptureFrameState()
+    internal void EndFrame()
     {
-        _keysDownLastFrame.Clear();
+        _keysPressedThisFrame.Clear();
+    }
 
-        // Only the mapped JOT keys are probed: Silk's full Key enum
-        // contains values GLFW cannot query, and asking for one of
-        // those aborts the input backend.
+    private void OnKeyDown(
+        SilkKeyboardDevice keyboard,
+        SilkKey key,
+        int scancode)
+    {
+        // The backend reports one press per physical transition, so
+        // the same press cannot latch twice while the key is held.
 
-        foreach (var key in Enum.GetValues<JotKeyCode>())
-        {
-            var silkKey = Resolve(key);
-
-            if (_keyboard.IsKeyPressed(silkKey))
-            {
-                _keysDownLastFrame.Add(silkKey);
-            }
-        }
+        _keysPressedThisFrame.Add(key);
     }
 
     private static SilkKey Resolve(JotKeyCode key)

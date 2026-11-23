@@ -46,7 +46,9 @@ JOT.NET/
 ├── LICENSE                         # License details
 ├── README.md                       # Main project documentation
 ├── assets/
+│   ├── 2dot5D/                     # 2.5D FPS sprites (enemy frames, gun sprites)
 │   ├── HOG2/                       # Benchmark maps for pathfinding research
+│   ├── images/                     # Documentation and presentation images
 │   ├── maps/                       # Plain-text grid maps (RayCastDemo)
 │   │   └── raycast01.map
 │   ├── models/                     # Wavefront OBJ (.obj) + glTF 2 (.gltf/.glb) library
@@ -110,9 +112,19 @@ JOT.NET/
     │   ├── RayCastDemo/
     │   │   ├── RayCastDemo.csproj
     │   │   └── Program.cs
-    │   └── RayDemo/
-    │       ├── RayDemo.csproj
-    │       └── Program.cs
+    │   ├── RayDemo/
+    │   │   ├── RayDemo.csproj
+    │   │   └── Program.cs
+    │   └── VoxelEditor/
+    │       ├── VoxelEditor.csproj
+    │       ├── Program.cs
+    │       ├── VoxelGeometry.cs
+    │       ├── VoxelGltfExporter.cs
+    │       ├── VoxelGltfImporter.cs
+    │       └── VoxelWorld.cs
+    ├── docs/
+    │   ├── incremental-fluids/
+    │   └── presentation/
     ├── templates/
     │   ├── CoreTemplate/
     │   │   ├── CoreTemplate.csproj
@@ -154,6 +166,8 @@ JOT.NET/
     │   │   │   │   ├── ICamera.cs
     │   │   │   │   ├── OrthographicCamera.cs
     │   │   │   │   └── PerspectiveCamera.cs
+    │   │   │   ├── Lights/
+    │   │   │   │   └── DirectionalLight.cs
     │   │   │   ├── Materials/
     │   │   │   │   └── IMaterial.cs
     │   │   │   ├── Meshes/
@@ -162,6 +176,10 @@ JOT.NET/
     │   │   │   ├── Renderers/
     │   │   │   │   ├── IRenderer.cs
     │   │   │   │   └── SimpleRenderer.cs
+    │   │   │   ├── Sky/
+    │   │   │   │   ├── SkyBox.cs
+    │   │   │   │   ├── SkyDome.cs
+    │   │   │   │   └── SkyMode.cs
     │   │   │   └── Textures/
     │   │   │       └── ITexture.cs
     │   │   └── JOT.Core.Util/
@@ -210,9 +228,12 @@ JOT.NET/
     │   │       ├── Input/
     │   │       │   ├── IInputContext.cs
     │   │       │   ├── IKeyboard.cs
+    │   │       │   ├── IMouse.cs
     │   │       │   ├── KeyCode.cs
+    │   │       │   ├── MouseButton.cs
     │   │       │   ├── SilkInputContext.cs
-    │   │       │   └── SilkKeyboard.cs
+    │   │       │   ├── SilkKeyboard.cs
+    │   │       │   └── SilkMouse.cs
     │   │       ├── Timing/
     │   │       │   ├── ITimer.cs
     │   │       │   └── SilkTimer.cs
@@ -362,11 +383,62 @@ Optional higher-level features:
 Roadmap progress:
 ✅ Phase 1 - Infrastructure
 ✅ Phase 2 - Core
-⬜ Core Template validation (Steps 1-8 complete; one interactive AudioDemo early-stop check awaits manual confirmation; Step 9 deferred)
+✅ Core Template validation (Steps 1-9 complete and closed 2026-11-23; the single interactive AudioDemo any-key early-stop check is recorded as a manual follow-up because redirected input carries no key events)
+✅ Pre-Phase 3 common-layer steps (Steps 10-12 complete and runtime-validated; no Toolkits or Framework dependency)
 ⬜ Phase 3 - Toolkits
 ⬜ Phase 4 - Framework
 ⬜ Phase 5 - MMO Prototype
 ⬜ Phase 6 - Browser Client
+
+Pre-Phase 3 common-layer steps (each is runtime-validated before the
+next; they exercise only Infrastructure + Core and stay demo-local
+where no Core abstraction is warranted):
+
+- [x] Step 10 - Mouse input in Infrastructure.Silk: extend
+      IInputContext with an IMouse device (position, held and one-shot
+      button edges, per-frame wheel delta, cursor capture for mouse
+      look) and clear its frame state in SilkInputContext.EndFrame
+      alongside the keyboard latch. This was the only missing
+      infrastructure piece for the voxel editor; it adds no Core
+      abstraction. Runtime-validated (2026-11-23): the full solution
+      builds with 0 errors, and the keyboard-only CoreTemplate,
+      RayDemo and RayCastDemo runs still exit 0. SilkMouse latches
+      MouseDown edges exactly once per press, accumulates Scroll into
+      WheelDelta, and clears both at EndFrame; cursor capture maps to
+      Silk's disabled cursor mode. The CoreTemplate, RayDemo,
+      RayCastDemo and VoxelEditor close checks now use
+      WasKeyPressed(Escape), so a quick tap is not lost between
+      frames; an injected quick Escape closed VoxelEditor with exit 0.
+- [x] Step 11 - RayDemo triangle meshes + BVH: add Möller–Trumbore
+      triangle intersection and a BVH to the demo-local tracer, import
+      a model from assets/models through the existing Assimp glue, map
+      its material diffuse colors, and expose the model scene alongside
+      the smallpt Cornell box. The sphere-only path stays the default
+      so the smallpt validation remains unchanged. Runtime-validated
+      (2026-11-23): the BVH is a median split on the widest centroid
+      axis with slab traversal and interpolated normals; the default
+      80x45 one-pass run exits 0, and both obj/sphere.obj (1024
+      triangles, 511 nodes) and glTF/cow.glb (2450 triangles, 1827
+      nodes) imported, rendered one pass, and exited 0. Scene 2 in the
+      interactive prompt, or `--model <path>`, swaps the mirror sphere
+      for the imported mesh.
+- [x] Step 12 - Minecraft-style voxel model editor demo: a
+      keyboard-and-mouse construction world with block placement and
+      removal on a grid, a first-person camera, material selection and
+      text glTF 2.0 export (`.gltf` JSON plus a sidecar `.bin`) that
+      reloads for further editing. Export stays demo-local; the
+      existing Assimp importer validates that the written glTF loads,
+      while a demo-local reader restores the exact voxel grid. No
+      Toolkits or Framework dependency. Runtime-validated (2026-11-23):
+      `--self-test` writes a text `.gltf` and sidecar `.bin`, reloads
+      the exact 160-block grid (including a fully enclosed block that
+      contributes no faces), and Assimp imports all 744 visible-face
+      triangles; the windowed demo closes after 5 frames with 0
+      errors; an interactive F5 save wrote a 19,610-byte `.gltf` plus
+      53,424-byte `.bin`, and `--load` restored its 133 blocks and
+      exited 0. Controls: TAB/click captures the mouse, WASD moves,
+      SPACE/SHIFT fly, the wheel or 1-6 selects a material, left
+      places, right removes, F5 saves, F9 loads, ESC closes.
 
 Core Template step sequence (each step runtime-validated in CoreTemplate
 before the next; engine additions ride along in Core/Infrastructure):
@@ -494,11 +566,24 @@ before the next; engine additions ride along in Core/Infrastructure):
       normally.", exit 0. The only checklist line that still needs a
       human is the interactive any-key early stop (redirected stdin
       has no key events). Engine fixes found while closing the
-      checklist: SilkKeyboard now exposes WasKeyPressed (key-down
-      edge) and SilkWindow snapshots held keys after each update, so
-      a held toggle key flips once instead of once per frame; and
-      SilkWindow.Width/Height now report the live framebuffer size
-      with a resizable window border. CoreTemplate sets its viewport
+      checklist: SilkKeyboard now latches key-down edges from the
+      backend's press events instead of polling a previous-frame
+      snapshot: one physical press reports exactly one edge, even when
+      it is released between frames, and GLFW's auto-repeat never adds
+      more edges, so a held toggle cannot flicker. Held input stays
+      available through IsKeyPressed for continuous actions.
+      CoreTemplate gained an H-key help toggle with a clearer
+      three-line control legend (and a small "H HELP" reminder while
+      hidden), and all toggles are handled before rendering so the
+      same frame shows the change. Runtime-validated (2026-11-21/22):
+      six injected H taps produced exactly six "Help visible" toggles,
+      a 1.5 s held H produced one more, and Escape then closed the app
+      ("Template closed normally after 718 frames"); a window capture
+      shows the three-line legend at the bottom-left in reading order
+      with legible warm-white glyphs, and CoreTemplate --frames 5
+      still exits 0. SilkWindow.Width/Height now report
+      the live framebuffer size with a resizable window border.
+      CoreTemplate sets its viewport
       and every camera aspect ratio from that live size each frame, so
       resizing or maximizing fills the display with correct
       proportions; RayDemo and RayCastDemo start in a 1280x720 window
@@ -506,23 +591,37 @@ before the next; engine additions ride along in Core/Infrastructure):
       any window size instead of sitting in a corner. Build 0 errors;
       CoreTemplate 5 frames at 1280x720; RayDemo 1 pass in a 1280x720
       window; RayCastDemo ~50-57 fps at 640x360 and both win/loss
-      runs clean. Step 9 remains deferred below.
-- [ ] Step 9 - RayDemo interactive render setup (deferred; starts
-      after Step 8): move RayDemo's scene and parameter selection
-      into the terminal before any window opens — the render screen
-      appears only once everything is done and all passes are
-      complete. The terminal asks, in order: (1) whether to render
-      the default scene (spheres, pyramid, cone, and cube in the
-      scene) or to choose what to load for rendering from the models
-      in assets/models; (2) all relevant parameters, with resolution
-      offered as a choice of five standard resolutions and a time
-      estimate shown per choice (derived from the measured per-pass
-      cost scaled by pixel count and sample count), alongside the
-      other existing parameters (samples per subpixel, pass budget).
-      The rendered result is displayed on screen only at the end,
-      once all passes complete — no progressive preview in this
-      interactive mode. Smallest validating implementation per the
-      standing rules; nothing is scaffolded until this step starts.
+      runs clean. Step 9 follows below.
+- [x] Step 9 - RayDemo interactive render setup: the scene and all
+      parameters are chosen in the terminal before any window exists,
+      and every pass renders before the display window opens — the
+      window shows only the finished image, with no progressive
+      preview. The terminal asks, in order: (1) the scene (the
+      default smallpt Cornell box, or the same box with the mirror
+      sphere replaced by an imported triangle model traversed through
+      the demo-local BVH added in pre-Phase 3 Step 11); (2) the pass
+      budget (samples per
+      subpixel; one pass adds one sample per subpixel, so the two
+      counts coincide); then it measures one 64x36 pass on all
+      logical cores and offers five standard 16:9 resolutions
+      (320x180, 640x360, 960x540, 1280x720, 1920x1080) with a
+      per-pass and total estimate derived from that measured cost,
+      scaled by pixel count and pass count. Interactive mode is the
+      default when no flags are given and is forced by --interactive;
+      any other flags keep the original progressive-preview mode for
+      headless validation, and --frames/--seconds still bound the
+      display window. Invalid or exhausted input fails loudly.
+      Runtime-validated (2026-11-20): build 0 errors; piped setup
+      (scene 1, 1 pass, 320x180) measured ~0.03-0.05 s/pass at 64x36
+      across runs, listed all five estimates, rendered in 0.7 s,
+      opened the window only after the render ("Displaying the
+      finished image"), and closed at pass 1/1 with exit 0; a 640x360
+      two-pass run measured ~0.05 s/pass at 64x36, estimated
+      5.2 s/pass (actual 14.3 s for two passes — the estimate scales
+      linearly and the larger accumulator is cache-limited, which the
+      prompt states) and also exited 0; invalid choices (scene 9,
+      passes 0) were rejected and re-prompted; the non-interactive
+      regression run (160x90, 4 samples, --frames 1) still exits 0.
 
 RayCastDemo step sequence (planned; each step runtime-validated in
 RayCastDemo before the next; engine additions ride along in
@@ -652,8 +751,9 @@ Core/Infrastructure only when the demo cannot proceed without them):
       background-masked connected components (>=2000 px), bands them
       into rows by vertical proximity, orders them row-major and
       verifies the count. Measured: PIST1 4 poses in 2 rows, MCGUN1
-      4 in 2 rows, Sgun 16 in 5 rows (the lower rows are reload hands
-      and loose shells, so only its 4-pose firing row is wired);
+      4 in 2 rows, Sgun 16 in 5 rows before filtering (the lower rows
+      are reload hands and loose shells, so only its 4-pose firing row
+      is wired and the loader reports 4 frames in 1 row);
       PIST2 was inspected (5 poses in 2 rows) but is not wired, since
       PIST1 supplies the pistol. The chroma key samples the sheet's
       corner color (blue 91,110,225 for PIST1/MCGUN1, purple
@@ -688,6 +788,10 @@ Core/Infrastructure only when the demo cannot proceed without them):
       layers are complete (Phase 3 Toolkits and Phase 4 Framework),
       since it exercises scenes, lifecycle and physics gameplay
       plumbing the Framework/Toolkits layers will provide.
+
+- [x] Minecraft-style voxel model editor demo: completed as
+      Pre-Phase 3 Step 12 above, with text glTF 2.0 round-trip and
+      Assimp validation; it is no longer a loose follow-up.
 
 - [ ] Future CUDA consumption: adapt selected demos to run on CUDA,
       with Infrastructure/Core able to consume it. Per the
@@ -724,7 +828,7 @@ Status: COMPLETED
 
 Phase 2 completion criteria have been satisfied:
 
-1. JOT.Core.Math: engine concepts on System.Numerics (Transform, Ray, Plane, AxisAlignedBoundingBox, OrientedBoundingBox, BoundingSphere, Frustum), including frustum extraction and box/sphere/ray intersection helpers. Runtime validated by CoreMathSmoke (20 checks, exit 0).
+1. JOT.Core.Math: engine concepts on System.Numerics (Transform, Ray, Plane, AxisAlignedBoundingBox, OrientedBoundingBox, BoundingSphere, Frustum), including frustum extraction and box/sphere/ray intersection helpers. Runtime validated by CoreMathSmoke (23 checks after the pre-Phase 3 ray/AABB pick additions, exit 0).
 2. JOT.Core.Rendering: first Core-side implementation (Mesh, SimpleRenderer) on the Infrastructure glue. Runtime validated by CoreTemplate: the full scene renders and the window closes cleanly after the frame budget (exit 0).
 3. JOT.Core.Audio: positional audio (Listener, SoundEmitter, WaveFile) on the Infrastructure audio glue. Runtime validated: device, listener, WAV assets, and engine-synthesized melodies play positionally, clean exit (AudioDemo run with redirected choices 1-5 then Q).
 
@@ -764,7 +868,7 @@ Audio (AudioDemo):
 - [x] Q quits the menu, the device disposes, and the application exits cleanly.
 
 Solution and docs:
-- [x] Demo examples (AudioDemo, CoreMathSmoke, RayCastDemo, RayDemo) are wired under /Demos, templates under /Templates, and clients under /Clients in JOT.NET.slnx.
+- [x] Demo examples (AudioDemo, CoreMathSmoke, RayCastDemo, RayDemo, VoxelEditor) are wired under /Demos, templates under /Templates, and clients under /Clients in JOT.NET.slnx.
 - [x] AI.md, README.md, and ARCHITECTURE.md trees and statuses match the implemented state.
 
 ### JOT.Core.Math
@@ -819,7 +923,54 @@ Audio validation is covered by the Audio block of the full Phase 2
 validation checklist above (device, listener, menu, sine, WAV,
 engine-synthesized melodies, positional playback, early stop, clean exit).
 
+## Pre-Phase 3 — Common-Layer Steps
+
+Status: COMPLETED (2026-11-23)
+
+These steps sit between Core closure and Phase 3. They are not Core
+completion criteria and add no speculative engine systems: each one
+ships a working demo or infrastructure glue that a current validation
+objective needs.
+
+- Step 10 (mouse input): completion means IInputContext exposes a
+  mouse device with position, held and one-shot buttons, and a
+  per-frame wheel delta; the state clears in EndFrame and the existing
+  keyboard-only demos still run unchanged. Completed: `IMouse` also
+  exposes cursor capture for first-person look, and the full solution
+  builds with 0 errors while CoreTemplate, RayDemo and RayCastDemo
+  runs still exit 0.
+- Step 11 (RayDemo models): completion means the tracer renders an
+  imported triangle model through a BVH, material diffuse colors reach
+  the shading path, and both the original Cornell-box run and a
+  model run exit cleanly. The sphere-only tracer stays the default.
+  Completed: the default and sphere.obj and cow.glb one-pass runs all
+  exit 0.
+- Step 12 (voxel editor): completion means blocks can be placed and
+  removed with keyboard and mouse, the world saves to text glTF 2.0
+  (`.gltf` plus `.bin`), the written file loads through Assimp, and a
+  save/load cycle restores the exact grid for further editing.
+  Completed: `VoxelEditor --self-test` passes all four checks, and the
+  windowed demo, interactive save and `--load` runs exit 0.
+
+Validation summary (2026-11-23): `dotnet build src/JOT.NET.slnx`
+succeeds with 0 errors (only the pre-existing package-source
+NU1507/NU1900 warnings); CoreMathSmoke passes every check including
+the new ray/AABB pick cases; CoreTemplate closes normally after 5
+frames; RayDemo renders the default Cornell box and the imported
+sphere.obj model one pass each; RayCastDemo closes at frame 5;
+VoxelEditor passes its headless round trip, closes after 5 frames, and
+exits 0 on an injected quick Escape tap.
+
 # CORE TEMPLATE VALIDATION
+
+Status: COMPLETED (2026-11-23)
+
+Closure note: every automated success criterion below is validated and
+reproducible. The only item not evidenced by a scripted run is the
+AudioDemo interactive early stop ("any key stops playback"), which needs
+a human key press because redirected input has no key events. It stays
+listed as a manual follow-up and does not block closure; the same audio
+path is otherwise covered by the scripted AudioDemo runs.
 
 The purpose of CoreTemplate is to prove the architecture end-to-end.
 

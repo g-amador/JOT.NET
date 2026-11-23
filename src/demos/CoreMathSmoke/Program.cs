@@ -281,6 +281,40 @@ Check(
             new AxisAlignedBoundingBox(new Vector3(-1.0f), new Vector3(1.0f)),
             new AxisAlignedBoundingBox(new Vector3(2.0f), new Vector3(3.0f))));
 
+var pickBox = new AxisAlignedBoundingBox(
+    new Vector3(-1.0f),
+    new Vector3(1.0f));
+
+var pickRay = new Ray(
+    new Vector3(0.0f, 0.0f, 5.0f),
+    -Vector3.UnitZ);
+
+var boxHit = RayIntersections.Intersects(
+    pickRay,
+    pickBox,
+    out var boxDistance);
+
+Check(
+    "RayIntersections returns an AABB entry distance",
+    boxHit
+        && Near(boxDistance, 4.0f)
+        && NearVector(pickRay.GetPoint(boxDistance), new Vector3(0.0f, 0.0f, 1.0f)));
+
+Check(
+    "RayIntersections misses a non-intersecting AABB",
+    !RayIntersections.Intersects(
+        new Ray(new Vector3(3.0f, 0.0f, 5.0f), -Vector3.UnitZ),
+        pickBox,
+        out _));
+
+Check(
+    "RayIntersections reports zero distance for a ray inside an AABB",
+    RayIntersections.Intersects(
+        new Ray(Vector3.Zero, -Vector3.UnitZ),
+        pickBox,
+        out var insideDistance)
+        && Near(insideDistance, 0.0f));
+
 Console.WriteLine(
     failures == 0
         ? "CoreMathSmoke: all checks passed."
