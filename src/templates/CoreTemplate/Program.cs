@@ -1,4 +1,4 @@
-﻿// The JOT.NET Core Template validation program (AI.md success criteria);
+// The JOT.NET Core Template validation program (AI.md success criteria);
 // currently at Step 8 (Core Template closure). The C key cycles the
 // orbit view, a grass-level cow-side view and a near-top-down view;
 // the view-projection, sky containers and audio listener all follow
@@ -6,8 +6,10 @@
 
 using JOT.Core.Audio;
 using JOT.Core.Math.Geometry;
+using JOT.Core.Math.Geometry.Intersections;
 using JOT.Core.Math.Transformations;
 using JOT.Core.Rendering.Cameras;
+using JOT.Core.Rendering.Hud;
 using JOT.Core.Rendering.Lights;
 using JOT.Core.Rendering.Meshes;
 using JOT.Core.Rendering.Renderers;
@@ -197,233 +199,53 @@ const string HudFragmentShaderSource = """
     }
     """;
 
-// Generated HUD font: a 5x7 pixel bitmap per glyph with a one-pixel
-// dark outline, packed into 7x9 atlas cells so the linear texture
-// filter never crosses into a neighboring glyph and the text stays
-// legible over bright sky or ground. Cell 0 holds the translucent
-// HUD bar texel sampled by the bar quad; glyph cells start at index
-// 1. Characters outside the atlas fail loudly, matching the asset
-// rules. The glyphs are warm white against the dark bar so they read
-// on both the bright sky and the shadowed grass.
+// HUD: the shared code-generated bitmap font (JOT.Core.Rendering.Hud)
+// bakes the 5x7 glyphs plus a translucent bar. Text and bar vertices
+// are built in 1280x720 design space and transformed per frame with a
+// uniform scale, so resizing never stretches the glyphs. Unknown
+// characters fail loudly inside the shared builder.
 
-const string HudCharset = "089ACDEFHIKLMNOPRSTUWXY|";
-
-const int HudAtlasColumns = 8;
-
-const int HudCellWidth = 7;
-
-const int HudCellHeight = 9;
-
-static (char Name, string[] Rows)[] GetHudGlyphPatterns()
-{
-    return
-    [
-        ('0', [".###.", "#...#", "#..##", "#.#.#", "##..#", "#...#", ".###."]),
-        ('8', [".###.", "#...#", "#...#", ".###.", "#...#", "#...#", ".###."]),
-        ('9', [".###.", "#...#", "#...#", ".####", "....#", "#...#", ".###."]),
-        ('A', [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]),
-        ('C', [".####", "#....", "#....", "#....", "#....", "#....", ".####"]),
-        ('D', ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."]),
-        ('E', ["#####", "#....", "#....", "####.", "#....", "#....", "#####"]),
-        ('F', ["#####", "#....", "#....", "####.", "#....", "#....", "#...."]),
-        ('H', ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]),
-        ('I', ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "#####"]),
-        ('K', ["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"]),
-        ('L', ["#....", "#....", "#....", "#....", "#....", "#....", "#####"]),
-        ('M', ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"]),
-        ('N', ["#...#", "##..#", "##..#", "#.#.#", "#..##", "#..##", "#...#"]),
-        ('O', [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."]),
-        ('P', ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."]),
-        ('R', ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"]),
-        ('S', [".####", "#....", "#....", ".###.", "....#", "....#", "####."]),
-        ('T', ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."]),
-        ('U', ["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."]),
-        ('W', ["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"]),
-        ('X', ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"]),
-        ('Y', ["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."]),
-        ('|', ["..#..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."]),
-    ];
-}
-
-// Builds the RGBA atlas pixels at the fixed grid size; the bar texel
-// (a translucent dark navy) occupies cell 0, glyph pixels are warm
-// white and every glyph carries a dark one-pixel outline.
-
-byte[] BuildHudAtlasPixels(
-    IReadOnlyDictionary<char, int> cellsByCharacter,
-    out int atlasWidth,
-    out int atlasHeight)
-{
-    atlasWidth = HudAtlasColumns * HudCellWidth;
-
-    atlasHeight = HudAtlasRows() * HudCellHeight;
-
-    var pixels = new byte[atlasWidth * atlasHeight * 4];
-
-    var patterns = GetHudGlyphPatterns();
-
-    // Bar texel: centered in cell 0 so quads sample a single texel.
-
-    SetHudTexel(
-        pixels,
-        atlasWidth,
-        HudCellWidth / 2,
-        HudCellHeight / 2,
-        12,
-        18,
-        36,
-        210);
-
-    for (var i = 0; i < patterns.Length; ++i)
-    {
-        var glyphCell = cellsByCharacter[patterns[i].Name];
-
-        var cellX = (glyphCell % HudAtlasColumns) * HudCellWidth;
-        var cellY = glyphCell / HudAtlasColumns * HudCellHeight;
-
-        var rows = patterns[i].Rows;
-
-        // Outline pass: every empty texel touching a '#' eight-neighbour
-        // becomes dark, so the glyph keeps its shape against bright sky.
-        for (var row = 0; row < rows.Length; ++row)
-        {
-            for (var column = 0; column < rows[row].Length; ++column)
-            {
-                if (rows[row][column] == '#')
-                {
-                    continue;
-                }
-
-                var touchesGlyph = false;
-
-                for (var dy = -1; dy <= 1 && !touchesGlyph; ++dy)
-                {
-                    for (var dx = -1; dx <= 1; ++dx)
-                    {
-                        var neighbourRow = row + dy;
-
-                        var neighbourColumn = column + dx;
-
-                        if (neighbourRow >= 0
-                            && neighbourRow < rows.Length
-                            && neighbourColumn >= 0
-                            && neighbourColumn < rows[neighbourRow].Length
-                            && rows[neighbourRow][neighbourColumn] == '#')
-                        {
-                            touchesGlyph = true;
-
-                            break;
-                        }
-                    }
-                }
-
-                if (touchesGlyph)
-                {
-                    SetHudTexel(
-                        pixels,
-                        atlasWidth,
-                        cellX + 1 + column,
-                        cellY + 1 + row,
-                        10,
-                        14,
-                        28,
-                        byte.MaxValue);
-                }
-            }
-        }
-
-        // Glyph pass: warm white over the outline.
-
-        for (var row = 0; row < rows.Length; ++row)
-        {
-            for (var column = 0; column < rows[row].Length; ++column)
-            {
-                if (rows[row][column] == '#')
-                {
-                    SetHudTexel(
-                        pixels,
-                        atlasWidth,
-                        cellX + 1 + column,
-                        cellY + 1 + row,
-                        255,
-                        236,
-                        190,
-                        byte.MaxValue);
-                }
-            }
-        }
-    }
-
-    return pixels;
-}
-
-void SetHudTexel(
-    byte[] pixels,
-    int atlasWidth,
-    int x,
-    int y,
-    byte red,
-    byte green,
-    byte blue,
-    byte alpha)
-{
-    var offset = (y * atlasWidth + x) * 4;
-
-    pixels[offset + 0] = red;
-    pixels[offset + 1] = green;
-    pixels[offset + 2] = blue;
-    pixels[offset + 3] = alpha;
-}
-
-// Bakes the HUD help text into a clip-space quad per glyph on the
-// fixed interleaved vertex layout. The text is bottom-left anchored
-// and the newline character starts a new line below the previous one.
-// Positions resolve against the current framebuffer, so the HUD scales
-// with the window instead of stretching: text pixels multiply a
-// uniform scale derived from the smaller of width/1280 and
-// height/720. Unknown characters fail loudly.
+const string HudCharset = BitmapHud.Charset;
 
 const string HudHelpText =
-    "CONTROLS | H HIDES THIS HELP\n"
-    + "8 TEXTURES   9 WIREFRAME   0 CONTAINERS\n"
-    + "S SKY   C CAMERA   ESC CLOSES";
+    "CONTROLS\n"
+    + "H - HIDES THIS HELP\n"
+    + "8 - TEXTURES\n"
+    + "9 - WIREFRAME\n"
+    + "0 - CONTAINERS\n"
+    + "S - SKY\n"
+    + "C - CAMERA\n"
+    + "Q - ZOOM OUT\n"
+    + "E - ZOOM IN\n"
+    + "WASD - MOVE DUKE\n"
+    + "SPACE - BOOM AT CONE\n"
+    + "ESC - CLOSES";
 
 // When the help is hidden a one-line reminder stays on screen so the
 // help can be brought back without guessing.
 
 const string HudHiddenText = "H HELP";
 
-const int HudLineGapPixels = 3;
-
 const float HudDesignWidth = 1280.0f;
 
 const float HudDesignHeight = 720.0f;
-
-const float HudBaseGlyphPixelScale = 3.0f;
 
 float HudScale(
     float viewportWidth,
     float viewportHeight)
 {
-    return MathF.Max(
-        0.1f,
-        MathF.Min(
-            viewportWidth / HudDesignWidth,
-            viewportHeight / HudDesignHeight));
+    return BitmapHud.Scale(viewportWidth, viewportHeight);
 }
 
-float HudClipX(
-    float pixelX,
-    float viewportWidth)
+byte[] BuildHudAtlasPixels(
+    IReadOnlyDictionary<char, int> cellsByCharacter,
+    out int atlasWidth,
+    out int atlasHeight)
 {
-    return pixelX / (viewportWidth * 0.5f) - 1.0f;
-}
-
-float HudClipY(
-    float pixelY,
-    float viewportHeight)
-{
-    return 1.0f - pixelY / (viewportHeight * 0.5f);
+    return BitmapHud.BuildAtlasPixels(
+        cellsByCharacter,
+        out atlasWidth,
+        out atlasHeight);
 }
 
 float[] BuildHudTextVertices(
@@ -432,265 +254,23 @@ float[] BuildHudTextVertices(
     float viewportWidth,
     float viewportHeight)
 {
-    const int stride = Mesh.ComponentsPerVertex;
-
-    var scale = HudScale(viewportWidth, viewportHeight);
-
-    var glyphPixelScale = HudBaseGlyphPixelScale * scale;
-
-    var glyphAdvance = HudCellWidth * glyphPixelScale;
-
-    var lineCount = 1;
-
-    foreach (var character in text)
-    {
-        if (character == '\n')
-        {
-            ++lineCount;
-        }
-    }
-
-    var lineAdvance = (HudCellHeight + HudLineGapPixels) * glyphPixelScale;
-
-    // Pixel coordinates are top-origin (HudClipY flips them). The
-    // block is anchored so its last line keeps the original 36-pixel
-    // bottom margin, and earlier lines stack above it.
-
-    var textPixelX = 12.0f * scale;
-
-    var textPixelY = viewportHeight
-        - 36.0f * scale
-        - (lineCount - 1) * lineAdvance;
-
-    var glyphCount = 0;
-
-    foreach (var character in text)
-    {
-        if (character != ' '
-            && character != '\n'
-            && !cellsByCharacter.ContainsKey(character))
-        {
-            throw new ArgumentException(
-                $"Character '{character}' has no glyph in the HUD font atlas.");
-        }
-
-        if (character is not ' ' and not '\n')
-        {
-            ++glyphCount;
-        }
-    }
-
-    var vertices = new float[glyphCount * 6 * stride];
-
-    var write = 0;
-
-    var penX = textPixelX;
-
-    var linePixelY = textPixelY;
-
-    for (var i = 0; i < text.Length; ++i)
-    {
-        if (text[i] == '\n')
-        {
-            penX = textPixelX;
-
-            linePixelY += lineAdvance;
-
-            continue;
-        }
-
-        if (text[i] == ' ')
-        {
-            penX += glyphAdvance;
-
-            continue;
-        }
-
-        var cell = cellsByCharacter[text[i]];
-
-        var column = cell % HudAtlasColumns;
-        var row = cell / HudAtlasColumns;
-
-        // Sample the whole padded cell (glyph plus outline), texel
-        // center to texel center, so the outline is drawn but linear
-        // filtering never reaches a neighbor cell.
-
-        var u0 = (column * HudCellWidth + 0.5f)
-            / (HudAtlasColumns * HudCellWidth);
-        var u1 = (column * HudCellWidth + HudCellWidth - 0.5f)
-            / (HudAtlasColumns * HudCellWidth);
-        var v0 = (row * HudCellHeight + 0.5f)
-            / (HudAtlasRows() * HudCellHeight);
-        var v1 = (row * HudCellHeight + HudCellHeight - 0.5f)
-            / (HudAtlasRows() * HudCellHeight);
-
-        var x0 = HudClipX(penX, viewportWidth);
-        var x1 = HudClipX(penX + glyphAdvance, viewportWidth);
-
-        var y0 = HudClipY(linePixelY, viewportHeight);
-        var y1 = HudClipY(
-            linePixelY + HudCellHeight * glyphPixelScale,
-            viewportHeight);
-
-        // Two triangles covering the glyph quad, corners ordered
-        // counter-clockwise, each vertex position, color, normal, uv.
-
-        float[,] corners =
-        {
-            { x0, y0 },
-            { x1, y0 },
-            { x1, y1 },
-            { x0, y1 },
-        };
-
-        float[,] cornerUvs =
-        {
-            { u0, v0 },
-            { u1, v0 },
-            { u1, v1 },
-            { u0, v1 },
-        };
-
-        int[] quadIndices = { 0, 1, 2, 0, 2, 3 };
-
-        foreach (var corner in quadIndices)
-        {
-            vertices[write + 0] = corners[corner, 0];
-            vertices[write + 1] = corners[corner, 1];
-            vertices[write + 2] = 0.0f;
-            vertices[write + 3] = 1.0f;
-            vertices[write + 4] = 1.0f;
-            vertices[write + 5] = 1.0f;
-            vertices[write + 6] = 0.0f;
-            vertices[write + 7] = 0.0f;
-            vertices[write + 8] = 1.0f;
-            vertices[write + 9] = cornerUvs[corner, 0];
-            vertices[write + 10] = cornerUvs[corner, 1];
-
-            write += stride;
-        }
-
-        penX += glyphAdvance;
-    }
-
-    if (write != vertices.Length)
-    {
-        throw new InvalidOperationException(
-            "HUD glyph mesh build covered unexpected vertex data.");
-    }
-
-    return vertices;
+    return BitmapHud.BuildTextVertices(
+        text,
+        cellsByCharacter,
+        viewportWidth,
+        viewportHeight);
 }
-
-// Bakes the translucent HUD bar quad that sits behind the help text.
-// The bar spans the longest line and all lines, bottom-left anchored.
 
 float[] BuildHudBarVertices(
     string text,
     float viewportWidth,
     float viewportHeight)
 {
-    const int stride = Mesh.ComponentsPerVertex;
-
-    var scale = HudScale(viewportWidth, viewportHeight);
-
-    var glyphPixelScale = HudBaseGlyphPixelScale * scale;
-
-    var glyphAdvance = HudCellWidth * glyphPixelScale;
-
-    var lineAdvance = (HudCellHeight + HudLineGapPixels) * glyphPixelScale;
-
-    var lines = text.Split('\n');
-
-    var longestLineLength = 0;
-
-    foreach (var line in lines)
-    {
-        longestLineLength = Math.Max(longestLineLength, line.Length);
-    }
-
-    var textPixelX = 12.0f * scale;
-
-    var textPixelY = viewportHeight
-        - 36.0f * scale
-        - (lines.Length - 1) * lineAdvance;
-
-    // Pixel coordinates are top-origin (HudClipY flips them), so the
-    // first line sits above the last line and later lines increase
-    // pixel Y, which moves them down the screen.
-
-    var barPixelX = textPixelX - 6.0f * scale;
-    var barPixelWidth = longestLineLength * glyphAdvance + 12.0f * scale;
-    var barPixelTop = textPixelY - 4.0f * scale;
-    var barPixelBottom = textPixelY
-        + (lines.Length - 1) * lineAdvance
-        + HudCellHeight * glyphPixelScale
-        + 4.0f * scale;
-    var barPixelHeight = barPixelBottom - barPixelTop;
-
-    // The bar quad samples the dedicated bar texel in cell 0.
-
-    var u = HudBarCellU();
-    var v = HudBarCellV();
-
-    var x0 = HudClipX(barPixelX, viewportWidth);
-    var x1 = HudClipX(barPixelX + barPixelWidth, viewportWidth);
-
-    var y0 = HudClipY(barPixelBottom, viewportHeight);
-    var y1 = HudClipY(barPixelTop, viewportHeight);
-
-    var vertices = new float[6 * stride];
-
-    float[,] corners =
-    {
-        { x0, y0 },
-        { x1, y0 },
-        { x1, y1 },
-        { x0, y1 },
-    };
-
-    int[] quadIndices = { 0, 1, 2, 0, 2, 3 };
-
-    var write = 0;
-
-    foreach (var corner in quadIndices)
-    {
-        vertices[write + 0] = corners[corner, 0];
-        vertices[write + 1] = corners[corner, 1];
-        vertices[write + 2] = 0.0f;
-        vertices[write + 3] = 1.0f;
-        vertices[write + 4] = 1.0f;
-        vertices[write + 5] = 1.0f;
-        vertices[write + 6] = 0.0f;
-        vertices[write + 7] = 0.0f;
-        vertices[write + 8] = 1.0f;
-        vertices[write + 9] = u;
-        vertices[write + 10] = v;
-
-        write += stride;
-    }
-
-    return vertices;
+    return BitmapHud.BuildBarVertices(
+        text,
+        viewportWidth,
+        viewportHeight);
 }
-
-float HudBarCellU()
-{
-    return (HudCellWidth / 2.0f) / (HudAtlasColumns * HudCellWidth);
-}
-
-float HudBarCellV()
-{
-    return (HudCellHeight / 2.0f) / (HudAtlasRows() * HudCellHeight);
-}
-
-// Total atlas rows: one cell for the bar texel plus one cell per glyph
-// character, packed HudAtlasColumns per row.
-
-int HudAtlasRows()
-{
-    return (HudCharset.Length + 1 + HudAtlasColumns - 1) / HudAtlasColumns;
-}
-
 // The sky box draws through its own program: the vertex position is
 // the local view direction, sampled by the cube map.
 
@@ -782,7 +362,8 @@ float[] CreateGroundVertices(
 // index buffer glue arrives with a later step.
 
 float[] BakeMeshVertices(
-    ImportedMesh mesh)
+    ImportedMesh mesh,
+    Vector3 color)
 {
     const int stride = Mesh.ComponentsPerVertex;
 
@@ -796,9 +377,13 @@ float[] BakeMeshVertices(
         vertices[i * stride + 1] = mesh.Positions[source * 3 + 1];
         vertices[i * stride + 2] = mesh.Positions[source * 3 + 2];
 
-        vertices[i * stride + 3] = 1.0f;
-        vertices[i * stride + 4] = 1.0f;
-        vertices[i * stride + 5] = 1.0f;
+        // The material base color rides in the vertex color, so models
+        // without textures (cow, Duke) still render with their authored
+        // colors; textured models usually carry white here.
+
+        vertices[i * stride + 3] = color.X;
+        vertices[i * stride + 4] = color.Y;
+        vertices[i * stride + 5] = color.Z;
 
         if (source * 3 + 2 < mesh.Normals.Length)
         {
@@ -836,35 +421,30 @@ Transform CreateTransform(
     return transform;
 }
 
-// Builds the white wireframe container of one model instance: the local
-// bounds of the baked triangles go through the JOT.Core.Math AABB,
-// transformed by the instance world matrix, then become the 12 box
-// edges as line-pair vertices in the shared layout.
+// Builds the 12 edges of the unit cube centered at the origin, as
+// line-pair vertices in the shared layout. AABB and OBB wireframes
+// share this geometry and differ only by their model matrix; the color
+// identifies the volume type.
 
-float[] CreateContainerVertices(
-    Vector3 localMin,
-    Vector3 localMax,
-    Matrix4x4 world)
+float[] CreateUnitCubeEdgeVertices(
+    Vector3 color)
 {
-    var box = new AxisAlignedBoundingBox(localMin, localMax)
-        .Transform(world);
-
-    var corners = new Vector3[8];
-
-    for (var i = 0; i < 8; ++i)
-    {
-        corners[i] = new Vector3(
-            (i & 1) == 0 ? box.Min.X : box.Max.X,
-            (i & 2) == 0 ? box.Min.Y : box.Max.Y,
-            (i & 4) == 0 ? box.Min.Z : box.Max.Z);
-    }
-
-    // The 12 edges as corner index pairs.
+    Span<Vector3> corners =
+    [
+        new Vector3(-0.5f, -0.5f, -0.5f),
+        new Vector3(0.5f, -0.5f, -0.5f),
+        new Vector3(0.5f, -0.5f, 0.5f),
+        new Vector3(-0.5f, -0.5f, 0.5f),
+        new Vector3(-0.5f, 0.5f, -0.5f),
+        new Vector3(0.5f, 0.5f, -0.5f),
+        new Vector3(0.5f, 0.5f, 0.5f),
+        new Vector3(-0.5f, 0.5f, 0.5f),
+    ];
 
     Span<int> edges =
     [
-        0, 1, 1, 3, 3, 2, 2, 0, // bottom face
-        4, 5, 5, 7, 7, 6, 6, 4, // top face
+        0, 1, 1, 2, 2, 3, 3, 0, // bottom face
+        4, 5, 5, 6, 6, 7, 7, 4, // top face
         0, 4, 1, 5, 2, 6, 3, 7, // pillars
     ];
 
@@ -880,17 +460,69 @@ float[] CreateContainerVertices(
         vertices[vertex + 1] = corner.Y;
         vertices[vertex + 2] = corner.Z;
 
-        // White containers; normal and uv are placeholders required by
-        // the shared vertex layout.
-
-        vertices[vertex + 3] = 1.0f;
-        vertices[vertex + 4] = 1.0f;
-        vertices[vertex + 5] = 1.0f;
+        vertices[vertex + 3] = color.X;
+        vertices[vertex + 4] = color.Y;
+        vertices[vertex + 5] = color.Z;
         vertices[vertex + 6] = 0.0f;
         vertices[vertex + 7] = 1.0f;
         vertices[vertex + 8] = 0.0f;
         vertices[vertex + 9] = 0.0f;
         vertices[vertex + 10] = 0.0f;
+    }
+
+    return vertices;
+}
+
+// Builds three orthogonal unit-radius rings as a sphere wireframe. The
+// per-instance model matrix scales by the radius and translates to the
+// world center.
+
+float[] CreateUnitSphereEdgeVertices(
+    Vector3 color,
+    int segments)
+{
+    const int stride = Mesh.ComponentsPerVertex;
+
+    var vertices = new float[3 * segments * 2 * stride];
+
+    var write = 0;
+
+    void AddPoint(Vector3 point)
+    {
+        vertices[write + 0] = point.X;
+        vertices[write + 1] = point.Y;
+        vertices[write + 2] = point.Z;
+        vertices[write + 3] = color.X;
+        vertices[write + 4] = color.Y;
+        vertices[write + 5] = color.Z;
+        vertices[write + 6] = 0.0f;
+        vertices[write + 7] = 1.0f;
+        vertices[write + 8] = 0.0f;
+        vertices[write + 9] = 0.0f;
+        vertices[write + 10] = 0.0f;
+
+        write += stride;
+    }
+
+    for (var i = 0; i < segments; ++i)
+    {
+        var angle0 = MathF.Tau * i / segments;
+        var angle1 = MathF.Tau * (i + 1) / segments;
+
+        // XY ring.
+
+        AddPoint(new Vector3(MathF.Cos(angle0), MathF.Sin(angle0), 0.0f));
+        AddPoint(new Vector3(MathF.Cos(angle1), MathF.Sin(angle1), 0.0f));
+
+        // XZ ring.
+
+        AddPoint(new Vector3(MathF.Cos(angle0), 0.0f, MathF.Sin(angle0)));
+        AddPoint(new Vector3(MathF.Cos(angle1), 0.0f, MathF.Sin(angle1)));
+
+        // YZ ring.
+
+        AddPoint(new Vector3(0.0f, MathF.Cos(angle0), MathF.Sin(angle0)));
+        AddPoint(new Vector3(0.0f, MathF.Cos(angle1), MathF.Sin(angle1)));
     }
 
     return vertices;
@@ -944,6 +576,7 @@ PerspectiveCamera CreateCamera(
     var camera = new PerspectiveCamera
     {
         AspectRatio = 1280.0f / 720.0f,
+        FieldOfView = 60.0f * MathF.PI / 180.0f,
     };
 
     camera.Transform.Position = position;
@@ -958,21 +591,21 @@ PerspectiveCamera CreateCamera(
 // frame the glTF model set, which spans several ground units.
 
 _ = CreateCamera(
-    new Vector3(0.0f, 2.5f, 8.0f),
+    new Vector3(0.0f, 3.0f, 11.0f),
     0.0f,
-    -0.28f);
+    -0.26f);
 
 // Cow-side view: grass level looking across at the cow.
 
 _ = CreateCamera(
-    new Vector3(-6.0f, 1.3f, 1.5f),
+    new Vector3(-8.0f, 1.6f, 2.5f),
     -0.876f,
-    -0.32f);
+    -0.30f);
 
 // Near-top-down view over the whole ground plane.
 
 _ = CreateCamera(
-    new Vector3(0.0f, 14.0f, 0.0f),
+    new Vector3(0.0f, 17.0f, 0.0f),
     0.0f,
     -1.45f);
 
@@ -1035,6 +668,12 @@ IVertexBuffer? hudHintBarBuffer = null;
 
 IVertexBuffer? hudHintTextBuffer = null;
 
+IVertexBuffer? aabbCubeBuffer = null;
+
+IVertexBuffer? obbCubeBuffer = null;
+
+IVertexBuffer? sphereWireBuffer = null;
+
 SilkAudioDevice? audioDevice = null;
 
 Listener? listener = null;
@@ -1053,7 +692,11 @@ var skyMode = SkyMode.Dome;
 
 var sceneItems = new List<SceneItem>();
 
-var containerItems = new List<SceneItem>();
+var volumeItems = new List<ModelVolume>();
+
+ModelVolume? dukeVolume = null;
+
+var dukeBlocked = false;
 
 var showTextures = true;
 
@@ -1064,6 +707,75 @@ var wireframeTriangles = false;
 var showHud = true;
 
 var frameCount = 0;
+
+// Collision test for a candidate Duke position. The sphere is the
+// broad phase, the world AABB the middle phase, and the oriented box
+// the narrow phase; all three supported volume types therefore take
+// part in every movement test. The candidate position is applied to
+// Duke's transform only for the duration of the test and restored, so
+// the caller can then accept or reject each movement axis.
+
+bool DukeCollidesAt(
+    Vector3 position,
+    out string? blocker)
+{
+    if (MathF.Abs(position.X) > 9.5f || MathF.Abs(position.Z) > 9.5f)
+    {
+        blocker = "the ground edge";
+
+        return true;
+    }
+
+    var duke = dukeVolume!;
+
+    var savedPosition = duke.Transform.Position;
+
+    duke.Transform.Position = position;
+
+    try
+    {
+        foreach (var other in volumeItems)
+        {
+            if (ReferenceEquals(other, duke))
+            {
+                continue;
+            }
+
+            if (!SphereIntersections.Intersects(
+                    duke.WorldSphere,
+                    other.WorldSphere))
+            {
+                continue;
+            }
+
+            if (!BoxIntersections.Intersects(
+                    duke.WorldAabb,
+                    other.WorldAabb))
+            {
+                continue;
+            }
+
+            if (!BoxIntersections.Intersects(
+                    duke.WorldObb,
+                    other.WorldObb))
+            {
+                continue;
+            }
+
+            blocker = other.Name;
+
+            return true;
+        }
+    }
+    finally
+    {
+        duke.Transform.Position = savedPosition;
+    }
+
+    blocker = null;
+
+    return false;
+}
 
 window.Run((currentWindow, deltaTime) =>
 {
@@ -1093,6 +805,28 @@ window.Run((currentWindow, deltaTime) =>
         // over every model when textures are hidden.
 
         modelsTextureOff = renderer.CreateTexture(1, 1, [byte.MaxValue, byte.MaxValue, byte.MaxValue, byte.MaxValue]);
+
+        // Bounding-volume wireframes: one shared unit cube for both the
+        // world AABB (white) and the oriented box (yellow), and one
+        // unit-radius three-ring sphere (cyan). Per-instance matrices
+        // scale and place them, so moving Duke needs no buffer rebuild.
+
+        aabbCubeBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "AABB unit cube",
+                CreateUnitCubeEdgeVertices(new Vector3(1.0f, 1.0f, 1.0f))));
+
+        obbCubeBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "OBB unit cube",
+                CreateUnitCubeEdgeVertices(new Vector3(1.0f, 0.85f, 0.15f))));
+
+        sphereWireBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "Bounding sphere wireframe",
+                CreateUnitSphereEdgeVertices(
+                    new Vector3(0.2f, 0.9f, 1.0f),
+                    48)));
 
         // HUD: atlas texture plus the help text quads. The glyph cells
         // map in HudCharset order after the reserved cell 0 (bar).
@@ -1257,87 +991,113 @@ window.Run((currentWindow, deltaTime) =>
         var sceneInstances = new (string ModelFile, string TextureDirectory, string TextureFile, Transform Transform)[]
         {
             // Scales normalize each model's import bounds (logged at
-            // load) to comparable scene sizes.
+            // load) to comparable scene sizes. Positions are spread
+            // across the ground plane so the volumes and the gaps
+            // between them read clearly from every camera.
 
             ("glTF/cow.glb", "rockydirt", "rockydirt-lambertian.png",
-                CreateTransform(new Vector3(-3.0f, 0.0f, -1.0f), new Vector3(0.4f), -1.2f, 0.0f)),
+                CreateTransform(new Vector3(-5.5f, 0.0f, -1.5f), new Vector3(0.4f), -1.2f, 0.0f)),
             ("glTF/Duck.glb", "stucco", "stucco-lambertian.png",
-                CreateTransform(new Vector3(-1.6f, 0.0f, 1.8f), new Vector3(0.8f), 0.5f, 0.0f)),
+                CreateTransform(new Vector3(-3.0f, 0.0f, 3.0f), new Vector3(0.8f), 0.5f, 0.0f)),
             ("glTF/Duke.glb", "rustymetal", "rustymetal-lambertian.png",
-                CreateTransform(new Vector3(0.9f, 0.0f, 1.6f), new Vector3(1.0f), 2.2f, 0.0f)),
+                CreateTransform(new Vector3(1.0f, 0.0f, 3.0f), new Vector3(1.0f), 2.2f, 0.0f)),
             ("glTF/p-40_warhawk.glb", "metalcrate", "metalcrate-lambertian.png",
-                CreateTransform(new Vector3(0.0f, 2.4f, -3.5f), new Vector3(0.35f), -1.9f, 0.15f)),
+                CreateTransform(new Vector3(0.0f, 3.0f, -6.0f), new Vector3(0.35f), -1.9f, 0.15f)),
             ("glTF/star_wars_tie_fighter.glb", "rustymetal", "rustymetal-lambertian.png",
-                CreateTransform(new Vector3(-2.6f, 2.6f, -5.5f), new Vector3(0.4f), -0.6f, -0.1f)),
+                CreateTransform(new Vector3(-5.0f, 3.2f, -8.0f), new Vector3(0.4f), -0.6f, -0.1f)),
             ("glTF/x_wing.glb", "metalcrate", "metalcrate-lambertian.png",
-                CreateTransform(new Vector3(3.5f, 2.2f, -5.0f), new Vector3(15.0f), 0.9f, 0.1f)),
+                CreateTransform(new Vector3(6.0f, 2.6f, -7.0f), new Vector3(15.0f), 0.9f, 0.1f)),
             ("obj/brick_cube.obj", "redbrick", "redbrick-lambertian.png",
-                CreateTransform(new Vector3(2.2f, 0.0f, 0.2f), Vector3.One, 0.0f, 0.0f)),
+                CreateTransform(new Vector3(4.0f, 0.0f, 0.8f), Vector3.One, 0.0f, 0.0f)),
             ("obj/brick_cube.obj", "redbrick", "redbrick-lambertian.png",
-                CreateTransform(new Vector3(3.2f, 0.0f, -0.6f), Vector3.One, 0.7f, 0.0f)),
+                CreateTransform(new Vector3(5.6f, 0.0f, -0.8f), Vector3.One, 0.7f, 0.0f)),
             ("obj/cone.obj", "stucco", "stucco-lambertian.png",
-                CreateTransform(new Vector3(4.5f, 0.0f, -3.0f), new Vector3(2.2f, 2.8f, 2.2f), 0.0f, 0.0f)),
+                CreateTransform(new Vector3(7.5f, 0.0f, -4.0f), new Vector3(2.2f, 2.8f, 2.2f), 0.0f, 0.0f)),
             ("obj/sphere.obj", "sand", "sand-lambertian.png",
-                CreateTransform(new Vector3(-2.8f, 0.8f, 1.8f), new Vector3(0.8f), 0.0f, 0.0f)),
+                CreateTransform(new Vector3(-6.5f, 0.8f, 3.5f), new Vector3(0.8f), 0.0f, 0.0f)),
         };
 
         foreach (var instance in sceneInstances)
         {
             var model = ImportModel(instance.ModelFile);
 
-            var texture = CreateTextureFromFile(
-                Path.Combine(
-                    materialTexturesDirectory,
-                    instance.TextureDirectory,
-                    instance.TextureFile));
+            // The materials-directory texture is the fallback only for
+            // meshes whose material points at an external texture file
+            // (OBJ material libraries). Cow and Duke have neither a
+            // texture nor UVs, so they render from their material base
+            // colors over the white texel instead of a stand-in image.
+
+            ITexture2D? fallbackTexture = null;
+
+            ITexture2D FallbackTexture()
+            {
+                fallbackTexture ??= CreateTextureFromFile(
+                    Path.Combine(
+                        materialTexturesDirectory,
+                        instance.TextureDirectory,
+                        instance.TextureFile));
+
+                return fallbackTexture;
+            }
 
             // Per-mesh material textures: meshes whose material carries
             // a texture embedded in the model file (glTF binary) use
-            // those pixels; the materials-directory file is the
-            // fallback for meshes without embedded textures.
+            // those pixels; external material textures use the
+            // materials-directory file; everything else is untextured.
 
             var embeddedTextures = new Dictionary<int, ITexture2D>();
             var usesEmbeddedTextures = false;
 
             ITexture2D ResolveTexture(ImportedMesh mesh)
             {
-                var embedded = model.Materials.Count > mesh.MaterialIndex
-                    ? model.Materials[mesh.MaterialIndex].DiffuseEmbeddedTexture
+                var material = model.Materials.Count > mesh.MaterialIndex
+                    ? model.Materials[mesh.MaterialIndex]
                     : null;
 
-                if (embedded is null)
+                if (material?.DiffuseEmbeddedTexture is { } embedded)
                 {
-                    return texture;
+                    if (embeddedTextures.TryGetValue(
+                            mesh.MaterialIndex,
+                            out var existing))
+                    {
+                        return existing;
+                    }
+
+                    var embeddedTexture = renderer.CreateTexture(
+                        embedded.Width,
+                        embedded.Height,
+                        embedded.Pixels);
+
+                    embeddedTextures.Add(mesh.MaterialIndex, embeddedTexture);
+
+                    usesEmbeddedTextures = true;
+
+                    return embeddedTexture;
                 }
 
-                if (embeddedTextures.TryGetValue(
-                        mesh.MaterialIndex,
-                        out var existing))
+                if (material?.DiffuseTexturePath is null)
                 {
-                    return existing;
+                    return modelsTextureOff!;
                 }
 
-                var embeddedTexture = renderer.CreateTexture(
-                    embedded.Width,
-                    embedded.Height,
-                    embedded.Pixels);
-
-                embeddedTextures.Add(mesh.MaterialIndex, embeddedTexture);
-
-                usesEmbeddedTextures = true;
-
-                return embeddedTexture;
+                return FallbackTexture();
             }
 
-            // Walk instance triangles once for both the container
-            // bounds and the debug containers list.
+            // Walk instance triangles once for both the volume bounds
+            // and the debug volume list.
 
             var localMin = new Vector3(float.MaxValue);
             var localMax = new Vector3(float.MinValue);
 
             foreach (var mesh in model.Meshes)
             {
-                var baked = BakeMeshVertices(mesh);
+                var material = model.Materials.Count > mesh.MaterialIndex
+                    ? model.Materials[mesh.MaterialIndex]
+                    : null;
+
+                var materialColor = material?.DiffuseColor ?? Vector3.One;
+
+                var baked = BakeMeshVertices(mesh, materialColor);
 
                 sceneItems.Add(
                     new SceneItem(
@@ -1360,17 +1120,23 @@ window.Run((currentWindow, deltaTime) =>
                 }
             }
 
-            containerItems.Add(
-                new SceneItem(
-                    renderer.CreateVertexBuffer(
-                        new Mesh(
-                            $"{model.Name} container",
-                            CreateContainerVertices(
-                                localMin,
-                                localMax,
-                                instance.Transform.WorldMatrix))),
-                    modelsTextureOff!,
-                    new Transform()));
+            var volume = new ModelVolume
+            {
+                Name = $"{model.Name} #{volumeItems.Count + 1}",
+                Transform = instance.Transform,
+                LocalMin = localMin,
+                LocalMax = localMax,
+                LocalSphere = new BoundingSphere(
+                    (localMin + localMax) * 0.5f,
+                    (localMax - localMin).Length() * 0.5f),
+            };
+
+            volumeItems.Add(volume);
+
+            if (instance.ModelFile == "glTF/Duke.glb")
+            {
+                dukeVolume = volume;
+            }
 
             if (usesEmbeddedTextures)
             {
@@ -1453,8 +1219,9 @@ window.Run((currentWindow, deltaTime) =>
 
         Console.WriteLine($"Loaded sky box 'desert' (6 faces at {faceWidth}x{faceHeight}).");
 
-        // Step 6: positional audio. The emitter loops the explosion boom
-        // right at the cone; the listener follows the camera transform
+        // Step 6: positional audio. The boom sits at the cone but stays
+        // silent until SPACE is pressed, then it plays one shot from the
+        // cone's position. The listener follows the camera transform
         // each frame after the per-frame draw. The file must be
         // uncompressed 16-bit MONO PCM: OpenAL only spatializes mono
         // buffers (stereo sources ignore position).
@@ -1476,14 +1243,12 @@ window.Run((currentWindow, deltaTime) =>
             emitterWave.SampleRate,
             emitterWave.Channels)
         {
-            Position = new Vector3(4.5f, 0.5f, -3.0f),
-            Looping = true,
+            Position = new Vector3(7.5f, 0.5f, -4.0f),
+            Looping = false,
         };
 
-        coneSound.Play();
-
         Console.WriteLine(
-            $"Audio emitter looping 'explosion6.wav' ({emitterWave.Seconds:F1}s at {emitterWave.SampleRate} Hz, {emitterWave.Channels} ch) at the cone.");
+            $"Audio emitter ready at the cone ('explosion6.wav', {emitterWave.Seconds:F1}s at {emitterWave.SampleRate} Hz, {emitterWave.Channels} ch); press SPACE to fire it.");
     }
 
     // Input is handled before rendering so a toggle is visible on the
@@ -1497,6 +1262,18 @@ window.Run((currentWindow, deltaTime) =>
         showHud = !showHud;
 
         Console.WriteLine($"Help visible: {showHud}.");
+    }
+
+    // SPACE fires the one-shot boom at the cone; the emitter never
+    // loops, so the scene is silent unless the key is pressed.
+
+    if (keyboard.WasKeyPressed(KeyCode.Space))
+    {
+        coneSound!.Stop();
+
+        coneSound.Play();
+
+        Console.WriteLine("Boom fired at the cone.");
     }
 
     // Cycle the sky mode on the S key.
@@ -1587,6 +1364,128 @@ window.Run((currentWindow, deltaTime) =>
 
     var activeCamera = cameras[activeCameraIndex];
 
+    // Q widens the field of view (zoom out) and E narrows it (zoom
+    // in), clamped so the perspective never inverts or collapses.
+    // Held keys repeat every frame, and the active view keeps its own
+    // field of view across camera switches.
+
+    const float minFieldOfView = 20.0f * MathF.PI / 180.0f;
+
+    const float maxFieldOfView = 90.0f * MathF.PI / 180.0f;
+
+    const float zoomRadiansPerSecond = 50.0f * MathF.PI / 180.0f;
+
+    var frameSeconds = (float)deltaTime;
+
+    if (keyboard.IsKeyPressed(KeyCode.Q))
+    {
+        activeCamera.FieldOfView = MathF.Min(
+            maxFieldOfView,
+            activeCamera.FieldOfView + zoomRadiansPerSecond * frameSeconds);
+    }
+
+    if (keyboard.IsKeyPressed(KeyCode.E))
+    {
+        activeCamera.FieldOfView = MathF.Max(
+            minFieldOfView,
+            activeCamera.FieldOfView - zoomRadiansPerSecond * frameSeconds);
+    }
+
+    if (keyboard.WasKeyPressed(KeyCode.Q)
+        || keyboard.WasKeyPressed(KeyCode.E))
+    {
+        Console.WriteLine(
+            $"Camera field of view: {activeCamera.FieldOfView * 180.0f / MathF.PI:F0} degrees.");
+    }
+
+    // Duke moves on the world axes with per-axis collision sliding: a
+    // blocked X step still allows the Z step (and the reverse), so he
+    // slides along other volumes instead of sticking.
+
+    if (dukeVolume is not null)
+    {
+        var dukeMove = Vector3.Zero;
+
+        if (keyboard.IsKeyPressed(KeyCode.W))
+        {
+            dukeMove.Z -= 1.0f;
+        }
+
+        if (keyboard.IsKeyPressed(KeyCode.S))
+        {
+            dukeMove.Z += 1.0f;
+        }
+
+        if (keyboard.IsKeyPressed(KeyCode.A))
+        {
+            dukeMove.X -= 1.0f;
+        }
+
+        if (keyboard.IsKeyPressed(KeyCode.D))
+        {
+            dukeMove.X += 1.0f;
+        }
+
+        if (dukeMove != Vector3.Zero)
+        {
+            dukeMove = Vector3.Normalize(dukeMove)
+                * 2.5f
+                * frameSeconds;
+
+            var duke = dukeVolume;
+
+            var position = duke.Transform.Position;
+
+            string? blockedBy = null;
+
+            var candidateX = new Vector3(
+                position.X + dukeMove.X,
+                position.Y,
+                position.Z);
+
+            if (DukeCollidesAt(candidateX, out var xBlocker))
+            {
+                blockedBy = xBlocker;
+            }
+            else
+            {
+                position.X = candidateX.X;
+            }
+
+            var candidateZ = new Vector3(
+                position.X,
+                position.Y,
+                position.Z + dukeMove.Z);
+
+            if (DukeCollidesAt(candidateZ, out var zBlocker))
+            {
+                blockedBy ??= zBlocker;
+            }
+            else
+            {
+                position.Z = candidateZ.Z;
+            }
+
+            duke.Transform.Position = position;
+
+            if (blockedBy is not null)
+            {
+                if (!dukeBlocked)
+                {
+                    Console.WriteLine($"Duke blocked by {blockedBy}.");
+
+                    dukeBlocked = true;
+                }
+            }
+            else if (dukeBlocked)
+            {
+                Console.WriteLine("Duke is clear.");
+
+                dukeBlocked = false;
+            }
+        }
+    }
+
     var viewProjection = activeCamera.ViewMatrix * activeCamera.ProjectionMatrix;
 
     var skyMatrix = Matrix4x4.CreateTranslation(activeCamera.Transform.Position);
@@ -1676,19 +1575,38 @@ window.Run((currentWindow, deltaTime) =>
             "uTexture");
     }
 
-    // Debug containers draw last, on top, unaffected by lighting.
+    // Debug volumes draw last, on top, unaffected by lighting. Each
+    // model instance shows its world AABB (white), its oriented box
+    // (yellow) and its bounding sphere (cyan); Duke's volumes follow
+    // his live transform because the matrices are rebuilt per frame.
 
     if (showContainers)
     {
-        foreach (var container in containerItems)
+        foreach (var volume in volumeItems)
         {
             renderer.DrawLines(
-                container.Buffer,
+                sphereWireBuffer!,
                 containerShaderProgram!,
                 "uViewProjection",
                 viewProjection,
                 "uModel",
-                container.Transform.WorldMatrix);
+                volume.SphereTransform);
+
+            renderer.DrawLines(
+                aabbCubeBuffer!,
+                containerShaderProgram!,
+                "uViewProjection",
+                viewProjection,
+                "uModel",
+                volume.AabbTransform);
+
+            renderer.DrawLines(
+                obbCubeBuffer!,
+                containerShaderProgram!,
+                "uViewProjection",
+                viewProjection,
+                "uModel",
+                volume.ObbTransform);
         }
     }
 
@@ -1745,6 +1663,83 @@ window.Run((currentWindow, deltaTime) =>
 
 audioDevice?.Dispose();
 
+
+// One model instance's local bounds plus the live transform that
+// places them. The world volumes and the matrices that draw the shared
+// unit wireframes are computed on demand, so Duke's volumes track his
+// movement without rebuilding any vertex buffer.
+
+internal sealed class ModelVolume
+{
+    public required string Name { get; init; }
+
+    public required Transform Transform { get; init; }
+
+    public required Vector3 LocalMin { get; init; }
+
+    public required Vector3 LocalMax { get; init; }
+
+    public required BoundingSphere LocalSphere { get; init; }
+
+    public AxisAlignedBoundingBox WorldAabb =>
+        new AxisAlignedBoundingBox(LocalMin, LocalMax)
+            .Transform(Transform.WorldMatrix);
+
+    public OrientedBoundingBox WorldObb
+    {
+        get
+        {
+            var center = (LocalMin + LocalMax) * 0.5f;
+
+            var extents = (LocalMax - LocalMin) * 0.5f;
+
+            return new OrientedBoundingBox(
+                    center,
+                    extents,
+                    Quaternion.Identity)
+                .Transform(Transform.WorldMatrix);
+        }
+    }
+
+    public BoundingSphere WorldSphere =>
+        LocalSphere.Transform(Transform.WorldMatrix);
+
+    public Matrix4x4 AabbTransform
+    {
+        get
+        {
+            var box = WorldAabb;
+
+            return Matrix4x4.CreateScale(box.Size)
+                * Matrix4x4.CreateTranslation(box.Center);
+        }
+    }
+
+    public Matrix4x4 ObbTransform
+    {
+        get
+        {
+            var size = LocalMax - LocalMin;
+
+            var center = (LocalMin + LocalMax) * 0.5f;
+
+            return Matrix4x4.CreateScale(size)
+                * Matrix4x4.CreateTranslation(center)
+                * Transform.WorldMatrix;
+        }
+    }
+
+    public Matrix4x4 SphereTransform
+    {
+        get
+        {
+            var sphere = WorldSphere;
+
+            return Matrix4x4.CreateScale(sphere.Radius)
+                * Matrix4x4.CreateTranslation(sphere.Center);
+        }
+    }
+}
 
 // Identifies one textured, positioned entry of the scene composition.
 

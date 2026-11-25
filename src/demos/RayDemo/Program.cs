@@ -177,10 +177,13 @@ var cameraDirection = Vec3.Normalize(new Vec3(0, -0.042612, -1));
 
 TriangleMesh? sceneMesh = null;
 
-// Scene 2 replaces the mirror sphere with the imported model, so the
-// two do not overlap.
+// Scene 2 replaces the mirror and glass spheres with the imported
+// model centred in the room, so the model is the only object on the
+// floor and the two spheres cannot overlap it.
 
 var includeMirrorSphere = true;
+
+var includeGlassSphere = true;
 
 // Nearest hit across the whole scene: ray-sphere tests for the smallpt
 // Cornell box, plus an optional triangle-mesh BVH. Spheres keep their
@@ -200,6 +203,11 @@ bool SceneHit(
     for (var i = 0; i < spheres.Length; ++i)
     {
         if (!includeMirrorSphere && i == 6)
+        {
+            continue;
+        }
+
+        if (!includeGlassSphere && i == 7)
         {
             continue;
         }
@@ -600,8 +608,8 @@ string ResolveModelPath(string path)
 }
 
 // Imports a model through the engine's Assimp glue, normalizes it to a
-// 30-unit longest side, and places it where the mirror sphere sits in
-// the Cornell box (the two are never shown together).
+// 30-unit longest side, and centres it in the Cornell box on the floor
+// (scene 2 hides both the mirror and the glass sphere).
 
 TriangleMesh LoadModelScene(string path)
 {
@@ -655,9 +663,9 @@ TriangleMesh LoadModelScene(string path)
     var center = (minimum + maximum) * .5;
 
     var target = new Vec3(
-        27.0,
+        50.0,
         .15 + size.Y * scale * .5,
-        47.0);
+        81.6);
 
     Vec3 Place(Vec3 position)
     {
@@ -742,7 +750,8 @@ TriangleMesh LoadModelScene(string path)
     Console.WriteLine(
         $"  Imported '{model.Name}': {model.Meshes.Count} mesh(es), "
         + $"{triangles.Count} triangles, "
-        + $"scaled {scale:F4}x to a 30-unit longest side.");
+        + $"scaled {scale:F4}x to a 30-unit longest side, "
+        + $"centred at ({target.X:F1}, {target.Y:F1}, {target.Z:F1}).");
 
     return new TriangleMesh(triangles.ToArray());
 }
@@ -927,7 +936,7 @@ if (interactiveMode)
         "  1 - Default smallpt Cornell box (mirror and glass spheres)");
     Console.WriteLine(
         "  2 - Cornell box with an imported triangle model "
-        + "(BVH, replaces the mirror sphere)");
+        + "(BVH, centred in the room, spheres hidden)");
 
     var sceneChoice = AskInt("Scene choice [1]: ", 1, 2, 1);
 
@@ -1022,6 +1031,8 @@ if (modelPath is not null)
     sceneMesh = LoadModelScene(resolvedModelPath);
 
     includeMirrorSphere = false;
+
+    includeGlassSphere = false;
 
     Console.WriteLine(
         $"  BVH: {sceneMesh.TriangleCount} triangles "
@@ -1244,12 +1255,12 @@ if (interactiveMode)
 
 // Display: a fullscreen quad textured with the final mean of the
 // accumulator, tone mapped exactly like smallpt's toInt (clamp,
-// gamma 2.2). The accumulator rows run bottom to top and GL texture
-// uploads interpret the first row as v = 0, the quad's bottom edge,
-// so rows map straight. The window starts at 1280x720 (the Core
-// Template size) while the tracer renders at a smaller resolution by
-// default; the quad upscales to the live framebuffer and the
-// viewport follows window resizes.
+// gamma 2.2). The accumulator stores row 0 at the top of the image;
+// GL texture uploads sample that row at v = 0, so the quad's top edge
+// carries v = 0 and the image appears upright. The window starts at
+// 1280x720 (the Core Template size) while the tracer renders at a
+// smaller resolution by default; the quad upscales to the live
+// framebuffer and the viewport follows window resizes.
 
 var window = new SilkWindow(
     interactiveMode
@@ -1362,18 +1373,21 @@ window.Run((currentWindow, deltaTime) =>
             DisplayFragmentShaderSource);
 
         // Fullscreen quad on the fixed vertex layout (position,
-        // color, normal, uv). Uv v spans 0 at the bottom edge so the
-        // texture's first row (the bottom of the image) draws there.
+        // color, normal, uv). The rendered image's row 0 is its top
+        // edge and a GL texture upload samples row 0 at v = 0, so the
+        // quad's top vertices carry v = 0 and its bottom vertices
+        // v = 1. (The earlier mapping put v = 0 at the bottom and
+        // displayed every image upside down.)
 
         quadBuffer = currentWindow.Graphics.CreateVertexBuffer(
         [
             // position          color                 normal                uv
-            -1.0f,  1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f,
-             1.0f,  1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f,
-             1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f,
-            -1.0f,  1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f,
-             1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f,
-            -1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+            -1.0f,  1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+             1.0f,  1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f,
+             1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f,
+            -1.0f,  1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+             1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f,
+            -1.0f, -1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f,
         ]);
 
         currentWindow.Graphics.SetDepthTest(false);

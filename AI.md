@@ -166,6 +166,8 @@ JOT.NET/
     │   │   │   │   ├── ICamera.cs
     │   │   │   │   ├── OrthographicCamera.cs
     │   │   │   │   └── PerspectiveCamera.cs
+    │   │   │   ├── Hud/
+    │   │   │   │   └── BitmapHud.cs
     │   │   │   ├── Lights/
     │   │   │   │   └── DirectionalLight.cs
     │   │   │   ├── Materials/
@@ -384,7 +386,7 @@ Roadmap progress:
 ✅ Phase 1 - Infrastructure
 ✅ Phase 2 - Core
 ✅ Core Template validation (Steps 1-9 complete and closed 2026-11-23; the single interactive AudioDemo any-key early-stop check is recorded as a manual follow-up because redirected input carries no key events)
-✅ Pre-Phase 3 common-layer steps (Steps 10-12 complete and runtime-validated; no Toolkits or Framework dependency)
+✅ Pre-Phase 3 common-layer steps (Steps 10-13 complete and runtime-validated; no Toolkits or Framework dependency)
 ⬜ Phase 3 - Toolkits
 ⬜ Phase 4 - Framework
 ⬜ Phase 5 - MMO Prototype
@@ -439,6 +441,40 @@ where no Core abstraction is warranted):
       exited 0. Controls: TAB/click captures the mouse, WASD moves,
       SPACE/SHIFT fly, the wheel or 1-6 selects a material, left
       places, right removes, F5 saves, F9 loads, ESC closes.
+- [x] Step 13 - Demo polish and shared on-screen HUD: a reusable
+      code-generated bitmap HUD (`JOT.Core.Rendering/Hud/BitmapHud`)
+      bakes an uppercase 5x7 font atlas (A-Z, 0-9, `-./:|`, a dark
+      outline and a translucent bar texel) plus text/bar quads in
+      1280x720 design space, so CoreTemplate, RayCastDemo and
+      VoxelEditor share one font and scale uniformly. CoreTemplate:
+      help is one option per row with a CONTROLS header and an
+      always-visible `H HELP` hint when hidden; the explosion boom no
+      longer loops and fires only on SPACE; Q/E widen/narrow the
+      active camera field of view between 20 and 90 degrees; Cow and
+      Duke render from their glTF material base colors over a white
+      texel (neither has UVs or a texture); models are spread farther
+      apart; all three bounding volumes are drawn and used (AABB
+      white, OBB yellow, bounding sphere cyan); Duke moves on world
+      axes with WASD and per-axis collision sliding against the other
+      instances' volumes (sphere broad phase, AABB middle, OBB narrow).
+      RayDemo: the display quad UVs are flipped so the rendered image
+      is upright, and the model scene hides both the mirror and glass
+      spheres and centers the model on the room floor at (50, y, 81.6).
+      RayCastDemo: the per-enemy looping idle emitters are removed;
+      sounds are one-shot player fire, enemy fire (`pdp3_fire.wav`),
+      hit grunt and enemy death explosion (`explosion6.wav`), and the
+      controls are drawn on screen with H toggling the help. VoxelEditor
+      moves its controls from the terminal to the same on-screen HUD
+      with H toggling and a persistent hint. Core.Math gains OBB-OBB
+      SAT, AABB-OBB and sphere-AABB/sphere-OBB intersection helpers,
+      and CoreMathSmoke grows from 23 to 27 passing checks. Runtime
+      evidence (2026-11-25): full solution builds with 0 errors;
+      CoreMathSmoke reports all 27 checks PASS; CoreTemplate --frames 3
+      exits 0 with the boom ready but not playing; RayDemo
+      `--model assets/models/glTF/cow.glb` (32x18, 2 passes) reports the
+      model centred at (50.0, 8.7, 81.6) and exits 0; RayCastDemo
+      --autofire defeats all four enemies and exits 0 with no looping
+      emitters; VoxelEditor --self-test passes and --frames 3 exits 0.
 
 Core Template step sequence (each step runtime-validated in CoreTemplate
 before the next; engine additions ride along in Core/Infrastructure):
@@ -458,14 +494,16 @@ before the next; engine additions ride along in Core/Infrastructure):
       cross/cube shadows correct, no acne)
 - [x] Step 5 - Debug toggles: key 8 toggles texture visibility
       (white 1x1 placeholder over models and ground), key 9 toggles
-      wireframe triangle rendering, key 0 toggles white wireframe
-      bounding containers around every model (local bounds through the
-      JOT.Core.Math AABB transform, drawn as GL line pairs; all three
-      toggles capture-verified)
-- [x] Step 6 - 3D sound at a scene emitter: OpenAL emitter looping
+      wireframe triangle rendering, key 0 toggles the three bounding
+      volumes around every model instance: world AABB (white), OBB
+      (yellow) and bounding sphere (cyan), drawn from shared unit
+      wireframes so moving Duke needs no buffer rebuild (all three
+      toggles capture-verified; the volumes were expanded in Step 13)
+- [x] Step 6 - 3D sound at a scene emitter: OpenAL emitter holding
       16-bit mono PCM at the cone position (OpenAL spatializes mono
       only), listener following the camera transform every frame;
-      device disposed on close, looping verified at close, clean exit
+      device disposed on close, clean exit. Step 13 changed the
+      emitter from a startup loop to a SPACE-triggered one-shot.
 - [x] Step 7 - Multiple camera views: C key cycles orbit / cow-side /
       top-down cameras; view-projection, sky container matrices and
       audio listener rebuild from the active camera every frame
@@ -537,20 +575,21 @@ before the next; engine additions ride along in Core/Infrastructure):
       close via --seconds, auto-close at the pass target, build
       0 errors, sane display in the 1280x720 window.
 - [x] Step 7e - On-screen key options help: the template draws a
-      two-dimensional HUD line over the scene ("8 TEXTURES | 9
-      WIREFRAME | 0 CONTAINERS | S SKY | C CAMERA") through a
-      code-generated 5x7 bitmap font atlas (7x9 cells; cell 0 holds
-      the translucent bar texel; unknown characters fail loudly).
-      Readability pass (2026-11-19): each glyph is drawn at 3x with a
-      dark one-pixel outline in warm white over a dark navy bar, and
-      the whole HUD is baked once in 1280x720 design space then
-      transformed per frame with a uniform scale, so resizing never
-      stretches the text. Engine additions:
-      IGraphicsContext/SimpleRenderer SetBlending (src-alpha blending
-      for the translucent bar) and SetDepthTest (the overlay draws
-      over the scene). Unknown characters still fail loudly.
-      Capture-verified earlier; the new outline/scale path is
-      build-validated and exercised by the CoreTemplate run below.
+      two-dimensional HUD over the scene through a code-generated 5x7
+      bitmap font atlas (7x9 cells; cell 0 holds the translucent bar
+      texel; unknown characters fail loudly). Readability pass
+      (2026-11-19): each glyph is drawn at 3x with a dark one-pixel
+      outline in warm white over a dark navy bar, and the whole HUD is
+      baked once in 1280x720 design space then transformed per frame
+      with a uniform scale, so resizing never stretches the text.
+      Engine additions: IGraphicsContext/SimpleRenderer SetBlending
+      (src-alpha blending for the translucent bar) and SetDepthTest
+      (the overlay draws over the scene). Step 13 moved the font,
+      atlas, text and bar builders into the shared
+      JOT.Core.Rendering/Hud/BitmapHud helper (charset A-Z, 0-9,
+      `-./:|`), changed the help to one option per row under a
+      CONTROLS header, and made H toggle the full help while a small
+      `H HELP` reminder stays visible.
 - [x] Step 8 - Core Template closure (checklist confirmation): the
       automated evidence is now in place. Math is runtime-validated by
       the new CoreMathSmoke console harness (src/demos/CoreMathSmoke,
@@ -558,8 +597,9 @@ before the next; engine additions ride along in Core/Infrastructure):
       checklist behaviors and exits nonzero on any failure; the
       2026-11-19 run printed 20 PASS lines and "all checks passed."
       Rendering is runtime-validated by CoreTemplate (--frames 5:
-      loads all six glTF models, sky dome and box, looping emitter,
-      prints "Template closed normally after 5 frames", exit 0).
+      loads all six glTF models, sky dome and box, one-shot boom
+      emitter, prints "Template closed normally after 5 frames", exit
+      0).
       Audio is runtime-validated by AudioDemo driven through
       redirected choices 1, 2, 3, 4, 5 and Q: device opens, listener
       synchronizes, sine/WAV/three melodies all finish, "Audio closed
@@ -690,7 +730,8 @@ Core/Infrastructure only when the demo cannot proceed without them):
       raycast01.map carries four spawns. Runtime-validated: build
       0 errors; 4 enemies load; ~57 fps at 480x320 (459 frames in
       8 s, no regression); clean close, exit 0.
-- [x] Step R2b - Positional sounds: the demo now drives the existing
+- [x] Step R2b - Positional sounds (superseded by Step R2e, which
+      removed the per-enemy loops): the demo now drives the existing
       Core.Audio glue (as in AudioDemo) — one looping emitter per
       enemy at its spawn position (damage1.wav, a 16-bit PCM stand-in
       until enemies animate) and the listener synced to the camera
@@ -776,6 +817,19 @@ Core/Infrastructure only when the demo cannot proceed without them):
       cleanly. The number-key presses themselves cannot be exercised
       headlessly; their mapping is the existing name-based Silk
       lookup with the new enum members.
+- [x] Step R2e - One-shot combat audio and on-screen controls: the
+      per-enemy looping idle emitters are removed, so nothing plays
+      while no one fires. Four one-shot positional emitters remain:
+      player fire (pdp1_fire.wav), hit grunt (damage2.wav), enemy
+      return fire (pdp3_fire.wav, played on each attack cycle) and
+      enemy death explosion (Effects/explosion6.wav, played when the
+      death sequence starts). The controls now draw on screen through
+      the shared BitmapHud helper with H toggling the full help and a
+      persistent `H HELP` hint; the terminal instruction block is
+      gone. Runtime-validated (2026-11-25): build 0 errors; the
+      --autofire run reports the one-shot audio setup, defeats all
+      four enemies, prints the win message, and exits 0; the HUD is
+      built and drawn every frame.
 
 # PLANNED FOLLOW-UPS (NOT STARTED)
 
@@ -788,6 +842,17 @@ Core/Infrastructure only when the demo cannot proceed without them):
       layers are complete (Phase 3 Toolkits and Phase 4 Framework),
       since it exercises scenes, lifecycle and physics gameplay
       plumbing the Framework/Toolkits layers will provide.
+
+- [ ] RayDemo as a Quake II-like game/engine demo: grow the current
+      model scene into a small level set with numbered levels
+      (1..N) stored under assets/maps or as model assets, a start menu
+      that chooses a level and shows its number/name, and game-style
+      controls (movement, weapons, enemies) on the standard 3D
+      pipeline. The path tracer stays the renderer for the
+      level-preview/menu art where useful, while the playable demo
+      moves to the raster pipeline. Nothing is scaffolded yet; this
+      records the intended direction and keeps the current RayDemo
+      validation focused on the tracer.
 
 - [x] Minecraft-style voxel model editor demo: completed as
       Pre-Phase 3 Step 12 above, with text glTF 2.0 round-trip and
@@ -828,7 +893,7 @@ Status: COMPLETED
 
 Phase 2 completion criteria have been satisfied:
 
-1. JOT.Core.Math: engine concepts on System.Numerics (Transform, Ray, Plane, AxisAlignedBoundingBox, OrientedBoundingBox, BoundingSphere, Frustum), including frustum extraction and box/sphere/ray intersection helpers. Runtime validated by CoreMathSmoke (23 checks after the pre-Phase 3 ray/AABB pick additions, exit 0).
+1. JOT.Core.Math: engine concepts on System.Numerics (Transform, Ray, Plane, AxisAlignedBoundingBox, OrientedBoundingBox, BoundingSphere, Frustum), including frustum extraction and box/sphere/ray intersection helpers. Runtime validated by CoreMathSmoke (27 checks after the pre-Phase 3 ray/AABB pick and OBB/sphere-cross additions, exit 0).
 2. JOT.Core.Rendering: first Core-side implementation (Mesh, SimpleRenderer) on the Infrastructure glue. Runtime validated by CoreTemplate: the full scene renders and the window closes cleanly after the frame budget (exit 0).
 3. JOT.Core.Audio: positional audio (Listener, SoundEmitter, WaveFile) on the Infrastructure audio glue. Runtime validated: device, listener, WAV assets, and engine-synthesized melodies play positionally, clean exit (AudioDemo run with redirected choices 1-5 then Q).
 
@@ -952,14 +1017,19 @@ objective needs.
   Completed: `VoxelEditor --self-test` passes all four checks, and the
   windowed demo, interactive save and `--load` runs exit 0.
 
-Validation summary (2026-11-23): `dotnet build src/JOT.NET.slnx`
+Validation summary (2026-11-25): `dotnet build src/JOT.NET.slnx`
 succeeds with 0 errors (only the pre-existing package-source
-NU1507/NU1900 warnings); CoreMathSmoke passes every check including
-the new ray/AABB pick cases; CoreTemplate closes normally after 5
-frames; RayDemo renders the default Cornell box and the imported
-sphere.obj model one pass each; RayCastDemo closes at frame 5;
-VoxelEditor passes its headless round trip, closes after 5 frames, and
-exits 0 on an injected quick Escape tap.
+NU1507/NU1900 warnings); CoreMathSmoke passes all 27 checks including
+the new OBB SAT and sphere/box cross cases; CoreTemplate closes
+normally after 3 frames with the boom emitter ready but silent;
+RayDemo renders the default Cornell box (earlier evidence) and the
+imported cow.glb model (2 passes, centred at 50.0, 8.7, 81.6) exits 0;
+RayCastDemo
+--autofire defeats all four enemies with one-shot audio only and exits
+0; VoxelEditor passes its headless round trip, closes after 3 frames,
+and exits 0 on an injected quick Escape tap. Earlier evidence
+(2026-11-23) remains valid for the mouse input, BVH and glTF round-trip
+steps.
 
 # CORE TEMPLATE VALIDATION
 
@@ -975,8 +1045,8 @@ path is otherwise covered by the scripted AudioDemo runs.
 The purpose of CoreTemplate is to prove the architecture end-to-end.
 
 The scene mirrors the original Java JOT template: a textured ground
-plane with textured models standing in wireframe debug containers
-(AABB, OBB, or Sphere envelopes), a selectable sky container filling
+plane with textured models standing in debug volumes (all three of
+AABB, OBB and bounding sphere), a selectable sky container filling
 the horizon, and directional light casting shadows. Additional
 validation features may be added as long as they depend at most on
 Core.
@@ -994,8 +1064,10 @@ Success criteria:
    assets/textures.
 8. Toggle on/off showing textures.
 9. Toggle on/off showing triangles (wireframe).
-10. Toggle on/off showing AABB, OBB, or Sphere debug containers.
-11. On-screen help text listing the available key options.
+10. Toggle on/off showing all three debug volumes (AABB, OBB and
+    bounding sphere).
+11. On-screen help text listing the available key options, one per
+    row, toggled with H and leaving a visible reminder when hidden.
 
 Nothing more.
 
@@ -1016,7 +1088,7 @@ FileNotFoundException pointing at the missing model path):
 | assets/models/obj/brick_cube.obj  | brick cube    | textured cubes               |
 | assets/models/obj/cone.obj        | mountain cone | cone next to a test emitter  |
 | assets/models/obj/sphere.obj      | sphere        | sand-textured ground sphere  |
-| assets/textures/materials/*       | materials     | per-model fallback textures (meshes without an embedded texture) |
+| assets/textures/materials/*       | materials     | external OBJ material textures (Cow/Duke use material colors) |
 | assets/textures/skybox/desert     | desert sky    | the active sky box container |
 | assets/textures/skydome/*.jpg     | panorama sky  | the active sky dome container|
 
@@ -1025,8 +1097,12 @@ glTF set (the files remain in assets/models/obj as loadable assets).
 
 Embedded textures: glTF binary files carry their diffuse textures
 inside; the importer extracts them and the template renders these
-models with their own pixels, falling back to the materials directory
-only for meshes whose material defines no embedded texture.
+models with their own pixels. Meshes whose material references an
+external texture path use the materials directory; meshes with neither
+a texture nor UVs (Cow, Duke) render from their glTF material base
+colors over a white texel, so the cow's brown/hoof/muzzle colors and
+Duke's black/yellow/red materials are visible instead of a stand-in
+image.
 
 Other model packs under assets/models (kenney space-kit, kenney
 watercraft-pack, building) are unorganized library content; the

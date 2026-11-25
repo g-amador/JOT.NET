@@ -23,11 +23,12 @@ JOT.NET is currently **experimental and not production ready**. Current prioriti
 - Engine architecture established (Infrastructure + Core layers)
 - Infrastructure layer implemented and runtime-validated
 - Core engine systems (Math, Rendering, Audio) implemented and runtime-validated
-- Core Template validation is complete (Steps 1-9 closed 2026-11-23; only the human-keypress AudioDemo early-stop check remains as a documented manual follow-up); the three pre-Toolkits common-layer steps are implemented and runtime-validated
-- RayDemo now has a terminal-first interactive render setup: the terminal asks for the pass budget and one of five standard resolutions with measured time estimates, then renders every pass before opening the window, which shows only the finished image. The optional second scene imports an assets/models triangle mesh and renders it through a demo-local BVH with Möller–Trumbore intersection.
-- VoxelEditor provides a Minecraft-style construction world with mouse look, WASD flying, wheel material selection, left-place/right-remove editing, and lossless text glTF 2.0 save/load (`.gltf` plus `.bin`).
-- Completed pre-Phase 3 steps (no Toolkits/Framework dependency): (1) mouse input in the Silk input context, (2) RayDemo triangle-mesh + BVH rendering, and (3) the VoxelEditor that saves text glTF 2.0 (`.gltf`, non-binary) and reloads it for further editing. The written file is also imported through Assimp in the demo's headless self-test.
-- Planned: a Wolfenstein-style 2.5D raycasting FPS level demo (buildable on the completed Core + Infrastructure layers; enemy and gun sprite art is already in the asset library under `assets/2dot5D/`) and a full-stack 3D FPS level demo once all layers are complete; later Toolkits/Framework features (ECS, Physics, Scenes, Assets) will migrate the demos' hand-rolled gameplay plumbing without redesigning their renderers.
+- Core Template validation is complete (Steps 1-9 closed 2026-11-23; only the human-keypress AudioDemo early-stop check remains as a documented manual follow-up); the four pre-Toolkits common-layer steps are implemented and runtime-validated
+- RayDemo now has a terminal-first interactive render setup: the terminal asks for the pass budget and one of five standard resolutions with measured time estimates, then renders every pass before opening the window, which shows only the finished image. The optional second scene imports an assets/models triangle mesh and renders it through a demo-local BVH with Möller–Trumbore intersection; the model is centred on the floor with the mirror and glass spheres hidden, and the image displays upright.
+- VoxelEditor provides a Minecraft-style construction world with mouse look, WASD flying, wheel material selection, left-place/right-remove editing, and lossless text glTF 2.0 save/load (`.gltf` plus `.bin`). Its controls are drawn on screen with H toggling the help.
+- RayCastDemo provides a playable Wolfenstein-style 2.5D raycasting level with textured walls, animated enemy sprites, three weapons, hitscan combat, one-shot positional audio, and on-screen controls.
+- Completed pre-Phase 3 steps (no Toolkits/Framework dependency): (1) mouse input in the Silk input context, (2) RayDemo triangle-mesh + BVH rendering, (3) the VoxelEditor that saves text glTF 2.0 (`.gltf`, non-binary) and reloads it for further editing, and (4) demo polish with a shared on-screen HUD, live material colors, all three bounding volumes and Duke collision movement. The written glTF file is also imported through Assimp in the demo's headless self-test.
+- Planned: a full-stack 3D FPS level demo once all layers are complete, growing RayDemo into a Quake II-like game/engine demo with numbered levels and a level-select menu; later Toolkits/Framework features (ECS, Physics, Scenes, Assets) will migrate the demos' hand-rolled gameplay plumbing without redesigning their renderers.
 - Networking architecture prepared for later MMO support
 
 ---
@@ -249,12 +250,14 @@ Path Tracing (RayDemo) - runtime-validated:
 - [x] smallpt-faithful CPU Monte Carlo path tracer (modified Cornell box, GI, diffuse/specular/glass BRDFs, explicit light sampling, tent antialiasing, Russian roulette).
 - [x] Tracing runs on dedicated big-stack threads striped over all logical cores, one pass at a time (passes advance ~8.6 s at the default 640x360).
 - [x] The image renders live in a 1280x720 engine window (the 640x360 render upscales to fill it); no disk output; Escape closes it, and it auto-closes at the pass budget.
-- [x] Optional `--model <path>` renders an imported triangle mesh through a demo-local BVH (Möller–Trumbore intersection, median-split construction, slab traversal) and shades its material diffuse colors; interactive scene 2 selects `assets/models/glTF/cow.glb` by default.
+- [x] Optional `--model <path>` renders an imported triangle mesh through a demo-local BVH (Möller–Trumbore intersection, median-split construction, slab traversal) and shades its material diffuse colors; interactive scene 2 selects `assets/models/glTF/cow.glb` by default, hides the mirror and glass spheres, and centres the model on the room floor.
+- [x] The display quad samples texture row 0 at the top edge, so rendered images and imported model scenes appear upright.
 - [x] `dotnet run --project src/demos/RayDemo` flags: `--width/--height/--samples/--frames/--seconds` plus `--window-width/--window-height` and `--model <path>`.
 
 Voxel editing (VoxelEditor) - runtime-validated:
 - [x] Sparse block grid with left-click placement, right-click removal, center-screen ray/AABB picking, and a target outline.
 - [x] Flying first-person camera: TAB or a click captures the mouse, WASD moves, SPACE/SHIFT fly up/down; the wheel or 1-6 selects the six block materials.
+- [x] On-screen controls use the shared bitmap HUD; H toggles the full help and a persistent `H HELP` reminder stays visible when it is hidden.
 - [x] F5 saves text glTF 2.0 (`.gltf` JSON plus a sidecar `.bin`) and F9 reloads it; the exact grid is stored in standard glTF `extras` so enclosed blocks survive the round trip.
 - [x] `--self-test` runs headlessly: export, reload equality, sidecar presence, and Assimp import of every visible triangle all pass.
 - [x] `dotnet run --project src/demos/VoxelEditor` flags: `--file <path>`, `--load`, `--frames`, `--seconds`, `--self-test`.
@@ -265,7 +268,8 @@ Raycasting (RayCastDemo) - runtime-validated:
 - [x] Enemies chase the player from spawn on their walk frames and attack in range (10 damage per attack cycle against the player's 100 HP); the health bar tracks the remainder and "You died." closes the window at zero.
 - [x] Hitscan combat: Space fires shots (gunshot and hit-grunt sounds); defeating every enemy is the win and closes the window.
 - [x] Three weapons switch with 1 (pistol), 2 (machine gun) and 3 (shotgun), each with its own fire-frame sheet (chroma-keyed and sliced from content rectangles), cooldown and damage.
-- [x] Positional audio: one looping emitter per enemy heard from its position, with the listener following the camera.
+- [x] Positional audio is one-shot only: player fire, enemy return fire (`pdp3_fire.wav`), hit grunt and enemy death explosion (`explosion6.wav`), each heard from its world position with the listener following the camera. Nothing loops, so the demo is silent while no one fires.
+- [x] Controls draw on screen through the shared bitmap HUD; H toggles the full help and a persistent `H HELP` reminder stays visible when it is hidden.
 - [x] The map loads from the plain-text asset file assets/maps/raycast01.map (digits select wall types; malformed maps fail loudly).
 - [x] Keyboard movement and turning with per-axis wall sliding; Escape closes it, or --frames/--seconds limits.
 - [x] The demo starts in a 1280x720 window and renders at 640x360 by default, upscaling to fill the live framebuffer on resize.
@@ -289,7 +293,7 @@ Voxel editor (VoxelEditor):
 - [x] Text glTF 2.0 export writes `.gltf` plus `.bin`, and Assimp imports the result.
 - [x] Save → load restores the exact voxel grid for further editing.
 
-Validation evidence (2026-11-23): full solution build 0 errors; CoreMathSmoke all checks pass; CoreTemplate --frames 5 exits 0; RayDemo default and `--model assets/models/obj/sphere.obj` one-pass runs exit 0; RayCastDemo --frames 5 exits 0; VoxelEditor --frames 5 exits 0, a quick Escape tap exits 0, and `--self-test` reports 160 blocks, 744 visible-face triangles, exact reload equality, and 744 Assimp triangles.
+Validation evidence (2026-11-25): full solution build 0 errors; CoreMathSmoke passes all 27 checks; CoreTemplate --frames 3 exits 0 with the one-shot boom ready but silent; RayDemo default and `--model assets/models/glTF/cow.glb` runs exit 0 (model centred at 50.0, 8.7, 81.6); RayCastDemo --autofire defeats all four enemies with one-shot audio only and exits 0; VoxelEditor --frames 3 exits 0, a quick Escape tap exits 0, and `--self-test` reports 160 blocks, 744 visible-face triangles, exact reload equality, and 744 Assimp triangles. Earlier evidence (2026-11-23) remains valid for the mouse input, BVH and glTF round-trip steps.
 
 [Back to Table of Contents](#toc)
 

@@ -281,6 +281,68 @@ Check(
             new AxisAlignedBoundingBox(new Vector3(-1.0f), new Vector3(1.0f)),
             new AxisAlignedBoundingBox(new Vector3(2.0f), new Vector3(3.0f))));
 
+// Oriented-box coverage: the SAT must accept an overlapping rotated
+// pair and reject a separated one, and the cross-type helpers must
+// agree with the volume shapes.
+
+var unitOrientedBox = new OrientedBoundingBox(
+    Vector3.Zero,
+    new Vector3(1.0f),
+    Quaternion.Identity);
+
+var rotatedOverlap = new OrientedBoundingBox(
+    new Vector3(1.5f, 0.0f, 0.0f),
+    new Vector3(1.0f),
+    Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 4.0f));
+
+var rotatedSeparated = new OrientedBoundingBox(
+    new Vector3(4.0f, 0.0f, 0.0f),
+    new Vector3(1.0f),
+    Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 4.0f));
+
+Check(
+    "BoxIntersections covers OBB overlap and separation with SAT",
+    BoxIntersections.Intersects(unitOrientedBox, rotatedOverlap)
+        && !BoxIntersections.Intersects(unitOrientedBox, rotatedSeparated));
+
+var overlapAabb = new AxisAlignedBoundingBox(
+    new Vector3(-1.0f),
+    new Vector3(1.0f));
+
+var touchingOrientedBox = new OrientedBoundingBox(
+    new Vector3(1.2f, 0.0f, 0.0f),
+    new Vector3(0.5f),
+    Quaternion.Identity);
+
+var separatedOrientedBox = new OrientedBoundingBox(
+    new Vector3(2.0f, 0.0f, 0.0f),
+    new Vector3(0.5f),
+    Quaternion.Identity);
+
+Check(
+    "BoxIntersections tests AABB against OBB in both argument orders",
+    BoxIntersections.Intersects(overlapAabb, touchingOrientedBox)
+        && BoxIntersections.Intersects(touchingOrientedBox, overlapAabb)
+        && !BoxIntersections.Intersects(overlapAabb, separatedOrientedBox));
+
+Check(
+    "SphereIntersections tests spheres against AABBs",
+    SphereIntersections.Intersects(
+        new BoundingSphere(new Vector3(1.5f, 0.0f, 0.0f), 0.6f),
+        overlapAabb)
+        && !SphereIntersections.Intersects(
+            overlapAabb,
+            new BoundingSphere(new Vector3(2.0f, 0.0f, 0.0f), 0.6f)));
+
+Check(
+    "SphereIntersections tests spheres against OBBs",
+    SphereIntersections.Intersects(
+        new BoundingSphere(new Vector3(2.0f, 0.8f, 0.0f), 0.4f),
+        separatedOrientedBox)
+        && !SphereIntersections.Intersects(
+            separatedOrientedBox,
+            new BoundingSphere(new Vector3(2.0f, 1.0f, 0.0f), 0.4f)));
+
 var pickBox = new AxisAlignedBoundingBox(
     new Vector3(-1.0f),
     new Vector3(1.0f));

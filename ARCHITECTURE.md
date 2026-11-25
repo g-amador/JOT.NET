@@ -127,6 +127,8 @@ JOT.NET/
     │   │   │   │   ├── ICamera.cs
     │   │   │   │   ├── OrthographicCamera.cs
     │   │   │   │   └── PerspectiveCamera.cs
+    │   │   │   ├── Hud/
+    │   │   │   │   └── BitmapHud.cs
     │   │   │   ├── Lights/
     │   │   │   │   └── DirectionalLight.cs
     │   │   │   ├── Materials/
@@ -238,7 +240,8 @@ Validation and display conventions:
   (and camera aspect, where one exists) from that size every frame, so
   maximizing or resizing fills the whole display.
 - Completed pre-Phase 3 common-layer steps (no Toolkits or Framework
-  dependency; implemented and runtime-validated 2026-11-23):
+  dependency; implemented and runtime-validated 2026-11-23, polished
+  2026-11-25 as Step 13):
   - Mouse input in the Silk input context: `IInputContext.Mouse`
     exposes position, held and one-shot buttons, a per-frame wheel
     delta, and cursor capture for first-person look, with frame state
@@ -252,6 +255,14 @@ Validation and display conventions:
     exports text glTF 2.0 (`.gltf` plus `.bin`) demo-locally and
     reloads the grid for further editing; Assimp validates the written
     file, and the exact grid is restored by a demo-local reader.
+  - Demo polish: `JOT.Core.Rendering/Hud/BitmapHud` is the one
+    code-generated HUD font/atlas/text/bar builder shared by
+    CoreTemplate, RayCastDemo and VoxelEditor (1280x720 design space,
+    uniform live scaling, `H` toggles the full help with a persistent
+    hint). CoreTemplate derives model colors from glTF materials, draws
+    all three bounding volumes, and moves Duke with WASD against the
+    other instances' sphere/AABB/OBB volumes; Core.Math gained OBB-OBB
+    SAT and the AABB-OBB and sphere-box helpers that pipeline uses.
 
 # Layer Dependencies
 

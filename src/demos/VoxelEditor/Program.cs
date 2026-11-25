@@ -18,6 +18,7 @@
 using JOT.Core.Math.Geometry;
 using JOT.Core.Math.Geometry.Intersections;
 using JOT.Core.Rendering.Cameras;
+using JOT.Core.Rendering.Hud;
 using JOT.Core.Rendering.Meshes;
 using JOT.Core.Rendering.Renderers;
 using JOT.Demos.VoxelEditor;
@@ -110,6 +111,62 @@ const string LineFragmentShaderSource = """
     """;
 
 const float MouseSensitivity = 0.0025f;
+
+// HUD program: the shared BitmapHud font bakes 1280x720 design-space
+// quads that arrive pre-projected in clip space; the atlas texel's
+// alpha blends over the scene.
+
+const string HudVertexShaderSource = """
+    #version 330 core
+
+    layout (location = 0) in vec3 position;
+    layout (location = 1) in vec3 color;
+    layout (location = 2) in vec3 normal;
+    layout (location = 3) in vec2 uv;
+
+    uniform mat4 uViewProjection;
+
+    out vec2 vertexUv;
+
+    void main()
+    {
+        vertexUv = uv;
+
+        gl_Position = uViewProjection * vec4(position, 1.0);
+    }
+    """;
+
+const string HudFragmentShaderSource = """
+    #version 330 core
+
+    in vec2 vertexUv;
+
+    out vec4 fragmentColor;
+
+    uniform sampler2D uTexture;
+
+    void main()
+    {
+        vec4 texel = texture(uTexture, vertexUv);
+
+        fragmentColor = vec4(texel.rgb, texel.a);
+    }
+    """;
+
+const string HudHelpText =
+    "CONTROLS\n"
+    + "H - HIDES THIS HELP\n"
+    + "TAB - CAPTURE MOUSE\n"
+    + "WASD - MOVE\n"
+    + "SPACE/SHIFT - UP/DOWN\n"
+    + "WHEEL OR 1-6 - MATERIAL\n"
+    + "LEFT CLICK - PLACE\n"
+    + "RIGHT CLICK - REMOVE\n"
+    + "F5 - SAVE\n"
+    + "F9 - LOAD\n"
+    + "ESC - CLOSES";
+
+const string HudHiddenText = "H HELP";
 
 const float MaxPitch = MathF.PI / 2.0f - 0.01f;
 
@@ -306,24 +363,29 @@ IVertexBuffer? highlightBuffer = null;
 
 IVertexBuffer? crosshairBuffer = null;
 
+IShaderProgram? hudShader = null;
+
+ITexture2D? hudAtlasTexture = null;
+
+IVertexBuffer? hudBarBuffer = null;
+
+IVertexBuffer? hudTextBuffer = null;
+
+IVertexBuffer? hudHintBarBuffer = null;
+
+IVertexBuffer? hudHintTextBuffer = null;
+
+var showHud = true;
+
 var window = new SilkWindow(
     "JOT.NET Voxel Editor — TAB mouse look, F5 save, F9 load",
     1280,
     720);
 
-Console.WriteLine("VoxelEditor controls:");
+// Controls are drawn on screen by the shared HUD; H toggles the full
+// help and leaves a one-line reminder visible.
 
-Console.WriteLine("  TAB captures/releases the mouse (click also captures).");
-
-Console.WriteLine("  WASD moves; SPACE and SHIFT fly up and down.");
-
-Console.WriteLine("  Wheel or 1-6 selects a material.");
-
-Console.WriteLine("  Left click places; right click removes.");
-
-Console.WriteLine($"  F5 saves to '{Path.GetFullPath(savePath)}'; F9 loads it.");
-
-Console.WriteLine("  ESC closes (and releases the mouse).");
+Console.WriteLine("Controls are on screen; press H to hide or show the help.");
 
 window.Run((currentWindow, deltaTime) =>
 {
@@ -338,6 +400,56 @@ window.Run((currentWindow, deltaTime) =>
         lineShader = renderer.CreateShaderProgram(
             LineVertexShaderSource,
             LineFragmentShaderSource);
+
+        hudShader = renderer.CreateShaderProgram(
+            HudVertexShaderSource,
+            HudFragmentShaderSource);
+
+        var hudCells = BitmapHud.CreateCells();
+
+        var hudAtlasPixels = BitmapHud.BuildAtlasPixels(
+            hudCells,
+            out var hudAtlasWidth,
+            out var hudAtlasHeight);
+
+        hudAtlasTexture = renderer.CreateTexture(
+            hudAtlasWidth,
+            hudAtlasHeight,
+            hudAtlasPixels);
+
+        hudBarBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "hud bar",
+                BitmapHud.BuildBarVertices(
+                    HudHelpText,
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
+
+        hudTextBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "hud text",
+                BitmapHud.BuildTextVertices(
+                    HudHelpText,
+                    hudCells,
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
+
+        hudHintBarBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "hud hint bar",
+                BitmapHud.BuildBarVertices(
+                    HudHiddenText,
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
+
+        hudHintTextBuffer = renderer.CreateVertexBuffer(
+            new Mesh(
+                "hud hint text",
+                BitmapHud.BuildTextVertices(
+                    HudHiddenText,
+                    hudCells,
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
 
         gridBuffer = renderer.CreateVertexBuffer(
             new Mesh("Grid", CreateGridVertices(GridHalfSize)));
@@ -356,6 +468,13 @@ window.Run((currentWindow, deltaTime) =>
     }
 
     var keyboard = currentWindow.Input.Keyboard;
+
+    if (keyboard.WasKeyPressed(KeyCode.H))
+    {
+        showHud = !showHud;
+
+        Console.WriteLine($"Help visible: {showHud}.");
+    }
 
     var mouse = currentWindow.Input.Mouse;
 
@@ -635,6 +754,47 @@ window.Run((currentWindow, deltaTime) =>
         Matrix4x4.Identity,
         "uModel",
         Matrix4x4.Identity);
+
+    // HUD: on-screen controls, drawn last in clip space with blending
+    // and depth testing suspended. H toggles the full help; while
+    // hidden the "H HELP" reminder stays visible.
+
+    var hudScale = BitmapHud.Scale(
+        currentWindow.Width,
+        currentWindow.Height);
+
+    var hudScaleX = BitmapHud.DesignWidth * hudScale / currentWindow.Width;
+
+    var hudScaleY = BitmapHud.DesignHeight * hudScale / currentWindow.Height;
+
+    var hudTransform =
+        Matrix4x4.CreateScale(hudScaleX, hudScaleY, 1.0f)
+        * Matrix4x4.CreateTranslation(
+            hudScaleX - 1.0f,
+            hudScaleY - 1.0f,
+            0.0f);
+
+    renderer.SetDepthTest(false);
+
+    renderer.SetBlending(true);
+
+    renderer.DrawTriangles(
+        showHud ? hudBarBuffer! : hudHintBarBuffer!,
+        hudShader!,
+        "uViewProjection",
+        hudTransform,
+        hudAtlasTexture!,
+        "uTexture");
+
+    renderer.DrawTriangles(
+        showHud ? hudTextBuffer! : hudHintTextBuffer!,
+        hudShader!,
+        "uViewProjection",
+        hudTransform,
+        hudAtlasTexture!,
+        "uTexture");
+
+    renderer.SetBlending(false);
 
     renderer.SetDepthTest(true);
 

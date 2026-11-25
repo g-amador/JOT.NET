@@ -19,10 +19,11 @@
 // alpha test keeping transparent sprite margins clear.
 //
 // Positional audio rides on the existing Core.Audio glue (as in
-// AudioDemo): one looping emitter per enemy at its spawn position and
-// the listener synced to the camera every frame, so enemies are heard
-// from where they stand — distance attenuates, and left/right follows
-// the view direction.
+// AudioDemo): one-shot emitters fire only when the player shoots, an
+// enemy shoots, an enemy is hit, or an enemy dies, with the listener
+// synced to the camera every frame so each sound is heard from its
+// world position — distance attenuates, and left/right follows the
+// view direction. Nothing loops.
 //
 // Movement and turning are keyboard-only for the first milestones
 // (mouse look would require new Infrastructure input glue and rides
@@ -65,6 +66,7 @@
 // samples row 0 at the top.
 
 using JOT.Core.Audio;
+using JOT.Core.Rendering.Hud;
 using JOT.Infrastructure.Assimp.Importing;
 using JOT.Infrastructure.Silk.Audio;
 using JOT.Infrastructure.Silk.Graphics;
@@ -353,40 +355,17 @@ var gunFrame = 0;
 
 var gunFrameTimer = 0.0;
 
-// Positional audio: one looping emitter per enemy at its spawn
-// position (kept on the enemy so the death state can silence it); the
-// listener syncs to the camera every frame inside the window loop.
-// The damage1 vocal asset stands in for the enemy idle sound; the
-// first two candidates were rejected loudly by WaveFile (a compressed
-// WAV and an 8-bit PCM WAV) — honest failures that picked this
-// uncompressed 16-bit PCM file instead. The player's gun shot and the
-// enemy hit grunt are one-shot emitters replayed on demand.
+// Positional audio: one-shot emitters only. The player's gunshot, the
+// enemy hit grunt, the enemy's return shot and the enemy death
+// explosion replay on demand; nothing loops, so the demo is silent
+// while no one is firing. The damage1 vocal asset is no longer an
+// idle loop; enemy fire uses the pistol shot and death uses the
+// explosion boom. The listener syncs to the camera every frame inside
+// the window loop.
 
 using var audioDevice = new SilkAudioDevice();
 
 var listener = new Listener(audioDevice);
-
-var enemyWave = WaveFile.Load(FindSoundPath("Weapons", "damage1.wav"));
-
-foreach (var enemy in enemies)
-{
-    enemy.Emitter = new SoundEmitter(
-        audioDevice,
-        enemyWave.Samples,
-        enemyWave.SampleRate,
-        enemyWave.Channels)
-    {
-        Position = new Vector3((float)enemy.X, 0.0f, (float)enemy.Y),
-
-        Looping = true,
-    };
-
-    enemy.Emitter.Play();
-}
-
-Console.WriteLine(
-    $"Audio: {enemies.Count} looping enemy emitters "
-    + $"({enemyWave.SampleRate} Hz, {enemyWave.Channels} channel(s)).");
 
 var fireWave = WaveFile.Load(FindSoundPath("Weapons", "pdp1_fire.wav"));
 
@@ -403,6 +382,28 @@ var hitEmitter = new SoundEmitter(
     hitWave.Samples,
     hitWave.SampleRate,
     hitWave.Channels);
+
+var enemyFireWave = WaveFile.Load(FindSoundPath("Weapons", "pdp3_fire.wav"));
+
+var enemyFireEmitter = new SoundEmitter(
+    audioDevice,
+    enemyFireWave.Samples,
+    enemyFireWave.SampleRate,
+    enemyFireWave.Channels);
+
+var enemyDeathWave = WaveFile.Load(
+    FindSoundPath("Effects", "explosion6.wav"));
+
+var enemyDeathEmitter = new SoundEmitter(
+    audioDevice,
+    enemyDeathWave.Samples,
+    enemyDeathWave.SampleRate,
+    enemyDeathWave.Channels);
+
+Console.WriteLine(
+    "Audio: one-shot player fire, hit grunt, enemy fire and enemy "
+    + $"death explosion ({fireWave.SampleRate} Hz, "
+    + $"{fireWave.Channels} channel(s)); no looping emitters.");
 
 // Spawn at the center of the first open cell, facing east. The camera
 // plane is perpendicular to the direction; its length sets the field
@@ -1118,11 +1119,82 @@ const string DisplayFragmentShaderSource = """
     }
     """;
 
+// HUD program: quads arrive pre-projected in clip space on the fixed
+// vertex layout; the atlas texel's alpha blends over the scene. The
+// shared BitmapHud helper bakes the glyph atlas and the text/bar quads
+// in 1280x720 design space, scaled uniformly at draw time.
+
+const string HudVertexShaderSource = """
+    #version 330 core
+
+    layout (location = 0) in vec3 position;
+    layout (location = 1) in vec3 color;
+    layout (location = 2) in vec3 normal;
+    layout (location = 3) in vec2 uv;
+
+    uniform mat4 uViewProjection;
+
+    out vec2 vertexUv;
+
+    void main()
+    {
+        vertexUv = uv;
+
+        gl_Position = uViewProjection * vec4(position, 1.0);
+    }
+    """;
+
+const string HudFragmentShaderSource = """
+    #version 330 core
+
+    in vec2 vertexUv;
+
+    out vec4 fragmentColor;
+
+    uniform sampler2D uTexture;
+
+    void main()
+    {
+        vec4 texel = texture(uTexture, vertexUv);
+
+        fragmentColor = vec4(texel.rgb, texel.a);
+    }
+    """;
+
+const string HudHelpText =
+    "CONTROLS\n"
+    + "H - HIDES THIS HELP\n"
+    + "UP/DOWN - MOVE\n"
+    + "LEFT/RIGHT - TURN\n"
+    + "SPACE - FIRE\n"
+    + "1 - PISTOL\n"
+    + "2 - MACHINE GUN\n"
+    + "3 - SHOTGUN\n"
+    + "ESC - CLOSES";
+
+// The one-line reminder stays on screen while the full help is hidden.
+
+const string HudHiddenText = "H HELP";
+
 IShaderProgram? displayProgram = null;
 
 IVertexBuffer? quadBuffer = null;
 
 ITexture2D? displayTexture = null;
+
+IShaderProgram? hudProgram = null;
+
+ITexture2D? hudAtlasTexture = null;
+
+IVertexBuffer? hudBarBuffer = null;
+
+IVertexBuffer? hudTextBuffer = null;
+
+IVertexBuffer? hudHintBarBuffer = null;
+
+IVertexBuffer? hudHintTextBuffer = null;
+
+var showHud = true;
 
 var frameCount = 0;
 
@@ -1668,6 +1740,24 @@ void AimAt(Enemy target)
     planeY = directionX * 0.66;
 }
 
+// Restarts a one-shot emitter at a world position (the OpenAL source
+// must be stopped before Play restarts a sound that is still active).
+
+void PlayOneShot(
+    SoundEmitter emitter,
+    double x,
+    double y)
+{
+    emitter.Stop();
+
+    emitter.Position = new Vector3(
+        (float)x,
+        0.0f,
+        (float)y);
+
+    emitter.Play();
+}
+
 // Fires one hitscan shot: the gunshot sound plays at the listener,
 // the exact view-direction ray gives the wall distance (the DDA with
 // cameraX = 0), and the nearest living enemy inside its billboard
@@ -1746,6 +1836,8 @@ void FireWeapon(IWindow currentWindow)
         target.StateTimer = 0.0;
 
         target.DeathFrame = 0;
+
+        PlayOneShot(enemyDeathEmitter, target.X, target.Y);
 
         var remaining = enemies.Count(
             enemy => enemy.State is not ("Dying" or "Dead"));
@@ -1902,6 +1994,60 @@ window.Run((currentWindow, deltaTime) =>
         ]);
 
         currentWindow.Graphics.SetDepthTest(false);
+
+        // HUD atlas and quads, built once in design space.
+
+        var hudCells = BitmapHud.CreateCells();
+
+        var hudAtlasPixels = BitmapHud.BuildAtlasPixels(
+            hudCells,
+            out var hudAtlasWidth,
+            out var hudAtlasHeight);
+
+        hudAtlasTexture = currentWindow.Graphics.CreateTexture(
+            hudAtlasWidth,
+            hudAtlasHeight,
+            hudAtlasPixels);
+
+        hudProgram = currentWindow.Graphics.CreateShaderProgram(
+            HudVertexShaderSource,
+            HudFragmentShaderSource);
+
+        hudBarBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildBarVertices(
+                HudHelpText,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
+
+        hudTextBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildTextVertices(
+                HudHelpText,
+                hudCells,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
+
+        hudHintBarBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildBarVertices(
+                HudHiddenText,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
+
+        hudHintTextBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildTextVertices(
+                HudHiddenText,
+                hudCells,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
+    }
+
+    // H toggles the full help; the one-line reminder stays visible
+    // while it is hidden.
+
+    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.H))
+    {
+        showHud = !showHud;
+
+        Console.WriteLine($"Help visible: {showHud}.");
     }
 
     // Keyboard movement and turning (per-axis move tests give wall
@@ -1989,10 +2135,11 @@ window.Run((currentWindow, deltaTime) =>
     // flash returns to walking; a walking enemy always closes on the
     // player (per-axis collision sliding, four walk frames), and an
     // enemy inside attack range switches to the two attack frames and
-    // lands 10 damage every attack cycle. At zero health the player
-    // dies and the window closes. The death sequence advances through
-    // its frames, silences the emitter on the final one, and defeating
-    // the last enemy is the win condition.
+    // lands 10 damage every attack cycle (with a pistol shot from the
+    // enemy position). At zero health the player dies and the window
+    // closes. The death sequence advances through its frames, plays
+    // the explosion once at the start, and defeating the last enemy is
+    // the win condition.
 
     foreach (var enemy in enemies)
     {
@@ -2021,8 +2168,6 @@ window.Run((currentWindow, deltaTime) =>
                 && enemy.StateTimer >= 0.12)
             {
                 enemy.State = "Dead";
-
-                enemy.Emitter?.Stop();
 
                 if (enemies.All(defeated => defeated.State == "Dead"))
                 {
@@ -2084,14 +2229,6 @@ window.Run((currentWindow, deltaTime) =>
                             % enemyWalkFrames.Length;
                     }
                 }
-
-                if (enemy.Emitter is not null)
-                {
-                    enemy.Emitter.Position = new Vector3(
-                        (float)enemy.X,
-                        0.0f,
-                        (float)enemy.Y);
-                }
             }
             else
             {
@@ -2100,6 +2237,8 @@ window.Run((currentWindow, deltaTime) =>
                 while (enemy.StateTimer >= AttackCycle)
                 {
                     enemy.StateTimer -= AttackCycle;
+
+                    PlayOneShot(enemyFireEmitter, enemy.X, enemy.Y);
 
                     playerHealth -= AttackDamage;
 
@@ -2271,6 +2410,44 @@ window.Run((currentWindow, deltaTime) =>
 
     currentWindow.Graphics.DrawTriangles(quadBuffer!);
 
+    // HUD last, blended over the finished view. The design-space quads
+    // scale uniformly and anchor to the bottom-left of the framebuffer.
+
+    var hudScale = BitmapHud.Scale(
+        currentWindow.Width,
+        currentWindow.Height);
+
+    var hudScaleX = BitmapHud.DesignWidth * hudScale / currentWindow.Width;
+
+    var hudScaleY = BitmapHud.DesignHeight * hudScale / currentWindow.Height;
+
+    var hudTransform =
+        Matrix4x4.CreateScale(hudScaleX, hudScaleY, 1.0f)
+        * Matrix4x4.CreateTranslation(
+            hudScaleX - 1.0f,
+            hudScaleY - 1.0f,
+            0.0f);
+
+    currentWindow.Graphics.SetBlending(true);
+
+    currentWindow.Graphics.SetDepthTest(false);
+
+    hudProgram!.Use();
+
+    hudProgram.SetUniform("uViewProjection", hudTransform);
+
+    hudProgram.SetUniform("uTexture", 0);
+
+    hudAtlasTexture!.Bind(0);
+
+    currentWindow.Graphics.DrawTriangles(
+        showHud ? hudBarBuffer! : hudHintBarBuffer!);
+
+    currentWindow.Graphics.DrawTriangles(
+        showHud ? hudTextBuffer! : hudHintTextBuffer!);
+
+    currentWindow.Graphics.SetBlending(false);
+
     ++frameCount;
 
     if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.Escape)
@@ -2284,8 +2461,8 @@ window.Run((currentWindow, deltaTime) =>
 });
 
 // One enemy: map position, hit points, animation state (Walk, Attack,
-// Damage hit flash, Dying through the death frames, Dead), animation
-// clocks, and the positional emitter carrying its idle sound.
+// Damage hit flash, Dying through the death frames, Dead), and
+// animation clocks.
 
 internal sealed class Enemy
 {
@@ -2304,8 +2481,6 @@ internal sealed class Enemy
     public double WalkTimer { get; set; }
 
     public int DeathFrame { get; set; }
-
-    public SoundEmitter? Emitter { get; set; }
 }
 
 // One gun sprite sheet: the decoded pixels stay whole; Frames holds the
