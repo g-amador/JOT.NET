@@ -39,7 +39,15 @@
 // cores — the C# counterpart of smallpt's OpenMP row loop. The window
 // shows the running mean converging toward the final image. The
 // display may race in-flight writes of the newest pass by a frame;
-// tears, if any, heal on the next pass.
+// tears, if any, heal on the next pass. --threads N overrides the
+// worker count, and every completed pass prints its number,
+// percentage and elapsed time.
+//
+// GPU tracing is later work outside Core/Infrastructure: it would need
+// float render targets and pixel readback, while the engine graphics
+// layer currently exposes only RGBA8 textures and no float targets or
+// compute dispatch. The CPU tracer stays the validated fallback, so
+// nothing is scaffolded here for the GPU path.
 //
 // The two artifacts of the C++ original — fitting the 99-line
 // 72-column listing and the sub-4096-byte binary — have no C#

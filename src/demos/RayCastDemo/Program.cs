@@ -25,10 +25,11 @@
 // world position — distance attenuates, and left/right follows the
 // view direction. Nothing loops.
 //
-// Movement and turning are keyboard-only for the first milestones
-// (mouse look would require new Infrastructure input glue and rides
-// along later): the arrows walk and turn, with per-axis move tests
-// giving wall sliding against the grid.
+// W/S walk forward and back, A/D and the left/right arrows step left
+// and right without turning (up/down arrows mirror forward/back), and
+// the visible mouse pointer turns the view while it is inside the
+// window; per-axis move tests give wall sliding against the grid. Mouse
+// input is ignored entirely once the pointer leaves the client area.
 //
 // Display reuses the proven RayDemo path: a SilkWindow with a
 // fullscreen quad textured from the CPU-side RGBA framebuffer; the GL
@@ -220,10 +221,87 @@ foreach (var wallTexture in wallTextureFiles)
         + $"{image.Width}x{image.Height}.");
 }
 
-// Enemy spawns: digit 4 cells are open, and each contributes one
-// enemy at its center.
+// Enemy types: every sprite family in the 2dot5D library spawns once.
+// The map supplies six digit-4 cells, one per type; extra spawn cells
+// cycle through the families. All frames share one 64x64 canvas per
+// type, which the decoder verifies.
+
+var enemyTypeNames = new[]
+{
+    "Commando",
+    "Flyguy",
+    "Slayer",
+    "Soldier",
+    "Tank",
+    "Zombie",
+};
+
+EnemySpriteSet LoadEnemySprites(string typeName)
+{
+    var idle = DecodeSpriteFrame(
+        imageLoader,
+        $"{typeName}Idle.png",
+        out var spriteWidth,
+        out var spriteHeight);
+
+    var damage = DecodeEnemyFrame(
+        imageLoader,
+        $"{typeName}Damage1.png",
+        spriteWidth,
+        spriteHeight);
+
+    var walk = Enumerable.Range(1, 4)
+        .Select(index => DecodeEnemyFrame(
+            imageLoader,
+            $"{typeName}Walk{index}.png",
+            spriteWidth,
+            spriteHeight))
+        .ToArray();
+
+    var attack = Enumerable.Range(1, 2)
+        .Select(index => DecodeEnemyFrame(
+            imageLoader,
+            $"{typeName}Attack{index}.png",
+            spriteWidth,
+            spriteHeight))
+        .ToArray();
+
+    var death = Enumerable.Range(1, 4)
+        .Select(index => DecodeEnemyFrame(
+            imageLoader,
+            $"{typeName}Death{index}.png",
+            spriteWidth,
+            spriteHeight))
+        .ToArray();
+
+    Console.WriteLine(
+        $"Enemy type {typeName}: idle, damage, {walk.Length} walk, "
+        + $"{attack.Length} attack, {death.Length} death frames "
+        + $"({spriteWidth}x{spriteHeight}).");
+
+    return new EnemySpriteSet
+    {
+        Name = typeName,
+        Width = spriteWidth,
+        Height = spriteHeight,
+        Idle = idle,
+        Damage = damage,
+        Walk = walk,
+        Attack = attack,
+        Death = death,
+    };
+}
+
+var enemySpritesByName = enemyTypeNames
+    .ToDictionary(typeName => typeName, LoadEnemySprites);
+
+// Enemy spawns: digit 4 cells are open, and each contributes one enemy
+// at its center. The type rotates through the family list so all six
+// types appear, one of each.
 
 var enemies = new List<Enemy>();
+
+var nextEnemyType = 0;
 
 for (var row = 0; row < mapRows; ++row)
 {
@@ -231,91 +309,26 @@ for (var row = 0; row < mapRows; ++row)
     {
         if (map[row, column] == 4)
         {
-            enemies.Add(new Enemy { X = column + .5, Y = row + .5 });
+            var typeName = enemyTypeNames[
+                nextEnemyType % enemyTypeNames.Length];
+
+            nextEnemyType++;
+
+            enemies.Add(
+                new Enemy
+                {
+                    X = column + .5,
+                    Y = row + .5,
+                    Sprites = enemySpritesByName[typeName],
+                });
         }
     }
 }
 
-Console.WriteLine($"Enemies: {enemies.Count}.");
-
-// Enemy animation frames decode like the wall textures: idle, the
-// hit flash, and the four death frames. Every frame must match the
-// idle frame's dimensions or the demo fails loudly.
-
-var enemyIdlePixels = DecodeSpriteFrame(
-    imageLoader,
-    "CommandoIdle.png",
-    out var enemySpriteWidth,
-    out var enemySpriteHeight);
-
-var enemyDamagePixels = DecodeSpriteFrame(
-    imageLoader,
-    "CommandoDamage1.png",
-    out var damageWidth,
-    out var damageHeight);
-
-if (damageWidth != enemySpriteWidth || damageHeight != enemySpriteHeight)
-{
-    throw new InvalidOperationException(
-        "CommandoDamage1.png dimensions differ from CommandoIdle.png.");
-}
-
-var enemyDeathFrames = new[]
-{
-    "CommandoDeath1.png",
-    "CommandoDeath2.png",
-    "CommandoDeath3.png",
-    "CommandoDeath4.png",
-}
-.Select(fileName =>
-{
-    var pixels = DecodeSpriteFrame(
-        imageLoader,
-        fileName,
-        out var deathWidth,
-        out var deathHeight);
-
-    if (deathWidth != enemySpriteWidth
-        || deathHeight != enemySpriteHeight)
-    {
-        throw new InvalidOperationException(
-            $"{fileName} dimensions differ from CommandoIdle.png.");
-    }
-
-    return pixels;
-})
-.ToArray();
-
 Console.WriteLine(
-    $"Enemy sprites: idle, damage, and {enemyDeathFrames.Length} "
-    + $"death frames ({enemySpriteWidth}x{enemySpriteHeight}).");
-
-// Walking and attacking frame sets complete the enemy animation; every
-// frame must match the idle frame's dimensions.
-
-var enemyWalkFrames = new[]
-{
-    "CommandoWalk1.png",
-    "CommandoWalk2.png",
-    "CommandoWalk3.png",
-    "CommandoWalk4.png",
-}
-.Select(fileName => DecodeEnemyFrame(
-    imageLoader, fileName, enemySpriteWidth, enemySpriteHeight))
-.ToArray();
-
-var enemyAttackFrames = new[]
-{
-    "CommandoAttack1.png",
-    "CommandoAttack2.png",
-}
-.Select(fileName => DecodeEnemyFrame(
-    imageLoader, fileName, enemySpriteWidth, enemySpriteHeight))
-.ToArray();
-
-Console.WriteLine(
-    $"Enemy walk frames: {enemyWalkFrames.Length}; attack frames: "
-    + $"{enemyAttackFrames.Length}.");
+    $"Enemies: {enemies.Count} ("
+    + string.Join(", ", enemies.Select(enemy => enemy.Sprites.Name))
+    + ").");
 
 // Gun sheets: each is a flat opaque background montage of fire poses.
 // The nominal grids (PIST1 2x2, MCGUN1 2x2, PIST2 3x2, Sgun 4x5) do
@@ -446,7 +459,10 @@ var planeY = 0.66;
 
 const double MoveSpeed = 3.0;
 
-const double TurnSpeed = 2.5;
+// Radians of view turn per pixel of horizontal pointer travel. A full
+// sweep across a 1280-pixel window turns roughly half a revolution.
+
+const double MouseTurnSensitivity = 0.0050;
 
 const double CollisionRadius = 0.2;
 
@@ -730,6 +746,14 @@ static GunSheet LoadGunSheet(
         + $"{(rowCount == 1 ? string.Empty : "s")} "
         + "(content rectangles, row-major).");
 
+    var backgroundMask = CreateBackgroundMask(
+        pixels,
+        width,
+        height,
+        backgroundRed,
+        backgroundGreen,
+        backgroundBlue);
+
     return new GunSheet
     {
         Name = name,
@@ -745,6 +769,7 @@ static GunSheet LoadGunSheet(
         BackgroundRed = backgroundRed,
         BackgroundGreen = backgroundGreen,
         BackgroundBlue = backgroundBlue,
+        BackgroundMask = backgroundMask,
     };
 }
 
@@ -969,6 +994,96 @@ static FrameRect[] FindGunFrames(
     return frames.ToArray();
 }
 
+// Marks the sheet background that is reachable from the border. A
+// plain color-distance key also eats blue-grey barrel texels that sit
+// close to the purple screen, which punched transparent holes in the
+// shotgun; restricting the loose key to border-connected pixels keeps
+// gun interiors solid while still clearing the background and its
+// anti-aliased fringe.
+
+static bool[] CreateBackgroundMask(
+    byte[] pixels,
+    int width,
+    int height,
+    int backgroundRed,
+    int backgroundGreen,
+    int backgroundBlue)
+{
+    var mask = new bool[width * height];
+
+    var queue = new int[width * height];
+
+    var head = 0;
+
+    var tail = 0;
+
+    void TryEnqueue(int x, int y)
+    {
+        if (x < 0 || x >= width || y < 0 || y >= height)
+        {
+            return;
+        }
+
+        var index = y * width + x;
+
+        if (mask[index])
+        {
+            return;
+        }
+
+        var texel = index * 4;
+
+        var redDelta = pixels[texel] - backgroundRed;
+
+        var greenDelta = pixels[texel + 1] - backgroundGreen;
+
+        var blueDelta = pixels[texel + 2] - backgroundBlue;
+
+        if (redDelta * redDelta + greenDelta * greenDelta
+            + blueDelta * blueDelta > 2500)
+        {
+            return;
+        }
+
+        mask[index] = true;
+
+        queue[tail++] = index;
+    }
+
+    for (var x = 0; x < width; ++x)
+    {
+        TryEnqueue(x, 0);
+
+        TryEnqueue(x, height - 1);
+    }
+
+    for (var y = 0; y < height; ++y)
+    {
+        TryEnqueue(0, y);
+
+        TryEnqueue(width - 1, y);
+    }
+
+    while (head < tail)
+    {
+        var index = queue[head++];
+
+        var x = index % width;
+
+        var y = index / width;
+
+        TryEnqueue(x - 1, y);
+
+        TryEnqueue(x + 1, y);
+
+        TryEnqueue(x, y - 1);
+
+        TryEnqueue(x, y + 1);
+    }
+
+    return mask;
+}
+
 
 // Locates a sound in the WAV library by walking up from the build
 // output (the convention shared with the other asset lookups).
@@ -1164,17 +1279,27 @@ const string HudFragmentShaderSource = """
 const string HudHelpText =
     "CONTROLS\n"
     + "H - HIDES THIS HELP\n"
-    + "UP/DOWN - MOVE\n"
-    + "LEFT/RIGHT - TURN\n"
-    + "SPACE - FIRE\n"
-    + "1 - PISTOL\n"
-    + "2 - MACHINE GUN\n"
-    + "3 - SHOTGUN\n"
+    + "W/S OR UP/DOWN - MOVE\n"
+    + "A/D OR LEFT/RIGHT - STEP\n"
+    + "MOUSE - TURN\n"
+    + "LEFT MOUSE - FIRE\n"
+    + "RIGHT MOUSE - NEXT GUN\n"
+    + "1/2/3 - PISTOL/MG/SHOTGUN\n"
+    + "P - PAUSE\n"
     + "ESC - CLOSES";
+
+// While paused the same help block stays available behind the pause
+// line, so H works without resuming the simulation.
+
+const string HudPauseHelpText = "PAUSED - P RESUME\n" + HudHelpText;
 
 // The one-line reminder stays on screen while the full help is hidden.
 
 const string HudHiddenText = "H HELP";
+
+// The pause banner replaces the help while the simulation is frozen.
+
+const string HudPauseText = "PAUSED - P RESUME - H HELP";
 
 IShaderProgram? displayProgram = null;
 
@@ -1194,7 +1319,29 @@ IVertexBuffer? hudHintBarBuffer = null;
 
 IVertexBuffer? hudHintTextBuffer = null;
 
-var showHud = true;
+IVertexBuffer? pauseBarBuffer = null;
+
+IVertexBuffer? pauseTextBuffer = null;
+
+IVertexBuffer? pauseHelpBarBuffer = null;
+
+IVertexBuffer? pauseHelpTextBuffer = null;
+
+var showHud = false;
+
+// Interactive sessions start paused so the player can read the controls
+// before moving; the scripted --autofire validation run starts live so
+// its enemy clear is measurable.
+
+var paused = !autofire;
+
+// Pointer look keeps the last horizontal position only while the
+// pointer is inside the client area, so leaving and re-entering the
+// window never snaps the view.
+
+var hasLastMouseX = false;
+
+var lastMouseX = 0.0;
 
 var frameCount = 0;
 
@@ -1466,21 +1613,23 @@ void RenderFrame()
             continue;
         }
 
+        var spriteSet = enemy.Sprites;
+
         var sprite = enemy.State switch
         {
-            "Damage" => enemyDamagePixels,
+            "Damage" => spriteSet.Damage,
 
-            "Dying" => enemyDeathFrames[enemy.DeathFrame],
+            "Dying" => spriteSet.Death[enemy.DeathFrame],
 
-            "Dead" => enemyDeathFrames[^1],
+            "Dead" => spriteSet.Death[^1],
 
-            "Attack" => enemyAttackFrames[
+            "Attack" => spriteSet.Attack[
                 (int)(enemy.StateTimer / 0.4)
-                    % enemyAttackFrames.Length],
+                    % spriteSet.Attack.Length],
 
-            "Walk" => enemyWalkFrames[enemy.WalkFrame],
+            "Walk" => spriteSet.Walk[enemy.WalkFrame],
 
-            _ => enemyIdlePixels,
+            _ => spriteSet.Idle,
         };
 
         var spriteScreenX = (int)
@@ -1517,34 +1666,34 @@ void RenderFrame()
             }
 
             var texX = (int)
-                ((stripe - drawStartX) * enemySpriteWidth
+                ((stripe - drawStartX) * spriteSet.Width
                     / (double)spriteStripeWidth);
 
             if (texX < 0)
             {
                 texX = 0;
             }
-            else if (texX >= enemySpriteWidth)
+            else if (texX >= spriteSet.Width)
             {
-                texX = enemySpriteWidth - 1;
+                texX = spriteSet.Width - 1;
             }
 
             for (var row = rowStart; row < rowEnd; ++row)
             {
                 var texY = (int)
-                    ((row - drawStartY) * enemySpriteHeight
+                    ((row - drawStartY) * spriteSet.Height
                         / (double)spriteStripeHeight);
 
                 if (texY < 0)
                 {
                     texY = 0;
                 }
-                else if (texY >= enemySpriteHeight)
+                else if (texY >= spriteSet.Height)
                 {
-                    texY = enemySpriteHeight - 1;
+                    texY = spriteSet.Height - 1;
                 }
 
-                var texel = (texY * enemySpriteWidth + texX) * 4;
+                var texel = (texY * spriteSet.Width + texX) * 4;
 
                 if (sprite[texel + 3] < 128)
                 {
@@ -1655,6 +1804,16 @@ void RenderFrame()
 
             var gunTexel = (gunTexY * gun.Width + gunTexX) * 4;
 
+            // Border-connected background and its fringe are cleared by
+            // the flood mask; the tight distance check only clears
+            // enclosed background pockets inside the pose, so the
+            // shotgun's blue-grey barrels stay opaque.
+
+            if (gun.BackgroundMask[gunTexY * gun.Width + gunTexX])
+            {
+                continue;
+            }
+
             var redDelta = gun.Pixels[gunTexel] - gun.BackgroundRed;
 
             var greenDelta = gun.Pixels[gunTexel + 1]
@@ -1664,7 +1823,7 @@ void RenderFrame()
                 - gun.BackgroundBlue;
 
             if (redDelta * redDelta + greenDelta * greenDelta
-                + blueDelta * blueDelta <= 2500)
+                + blueDelta * blueDelta <= 1600)
             {
                 continue;
             }
@@ -1680,6 +1839,173 @@ void RenderFrame()
             framebuffer[gunTarget + 3] = byte.MaxValue;
         }
     }
+
+    DrawRadar();
+}
+
+// Mini radar: a top-down map in the lower-right corner. It shares the
+// framebuffer's pixel format and is drawn after the gun so it stays
+// readable over the scene.
+
+void DrawRadar()
+{
+    var size = Math.Clamp(Math.Min(width, height) / 3, 64, 160);
+
+    var margin = Math.Max(6, height / 40);
+
+    var left = width - size - margin;
+
+    var top = height - size - margin;
+
+    var right = left + size;
+
+    var bottom = top + size;
+
+    FillRect(left, top, right, bottom, 16, 20, 26);
+
+    FillRect(left, top, right, top + 1, 110, 200, 120);
+
+    FillRect(left, bottom - 1, right, bottom, 110, 200, 120);
+
+    FillRect(left, top, left + 1, bottom, 110, 200, 120);
+
+    FillRect(right - 1, top, right, bottom, 110, 200, 120);
+
+    var cellWidth = size / (double)mapColumns;
+
+    var cellHeight = size / (double)mapRows;
+
+    for (var row = 0; row < mapRows; ++row)
+    {
+        for (var column = 0; column < mapColumns; ++column)
+        {
+            if (map[row, column] is 0 or 4)
+            {
+                continue;
+            }
+
+            var x0 = left + (int)(column * cellWidth);
+
+            var x1 = left + (int)((column + 1) * cellWidth);
+
+            var y0 = top + (int)(row * cellHeight);
+
+            var y1 = top + (int)((row + 1) * cellHeight);
+
+            FillRect(
+                x0,
+                y0,
+                Math.Max(x0 + 1, x1),
+                Math.Max(y0 + 1, y1),
+                46,
+                78,
+                54);
+        }
+    }
+
+    foreach (var enemy in enemies)
+    {
+        if (enemy.State is "Dying" or "Dead")
+        {
+            continue;
+        }
+
+        var x = left + (int)(enemy.X / mapColumns * size);
+
+        var y = top + (int)(enemy.Y / mapRows * size);
+
+        FillRect(x - 2, y - 2, x + 2, y + 2, 235, 70, 70);
+    }
+
+    var playerX = left + (int)(positionX / mapColumns * size);
+
+    var playerY = top + (int)(positionY / mapRows * size);
+
+    for (var step = 2; step <= 9; ++step)
+    {
+        var x = playerX + (int)(directionX * step);
+
+        var y = playerY + (int)(directionY * step);
+
+        FillRect(x, y, x + 1, y + 1, 120, 255, 150);
+    }
+
+    FillRect(
+        playerX - 2,
+        playerY - 2,
+        playerX + 3,
+        playerY + 3,
+        90,
+        235,
+        120);
+}
+
+void FillRect(
+    int x0,
+    int y0,
+    int x1,
+    int y1,
+    byte red,
+    byte green,
+    byte blue)
+{
+    x0 = Math.Max(0, x0);
+    y0 = Math.Max(0, y0);
+    x1 = Math.Min(width, x1);
+    y1 = Math.Min(height, y1);
+
+    for (var y = y0; y < y1; ++y)
+    {
+        for (var x = x0; x < x1; ++x)
+        {
+            var target = (y * width + x) * 4;
+
+            framebuffer[target + 0] = red;
+
+            framebuffer[target + 1] = green;
+
+            framebuffer[target + 2] = blue;
+
+            framebuffer[target + 3] = byte.MaxValue;
+        }
+    }
+}
+
+// A straight, unblocked grid path between two world positions: sample
+// the segment at 5 cm steps and reject the path when any interior
+// sample lands in a wall cell. Enemies use this so they chase and
+// shoot only while the player is genuinely in their line of sight.
+
+bool HasClearPath(
+    double fromX,
+    double fromY,
+    double toX,
+    double toY)
+{
+    var deltaX = toX - fromX;
+
+    var deltaY = toY - fromY;
+
+    var distance = Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
+
+    if (distance < 1e-6)
+    {
+        return true;
+    }
+
+    var steps = (int)Math.Ceiling(distance / 0.05);
+
+    for (var step = 1; step < steps; ++step)
+    {
+        var t = step / (double)steps;
+
+        if (!Open(fromX + deltaX * t, fromY + deltaY * t))
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // The nearest enemy still able to take damage (validation aid and the
@@ -2038,10 +2364,37 @@ window.Run((currentWindow, deltaTime) =>
                 hudCells,
                 BitmapHud.DesignWidth,
                 BitmapHud.DesignHeight));
+
+        pauseBarBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildBarVertices(
+                HudPauseText,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
+
+        pauseTextBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildTextVertices(
+                HudPauseText,
+                hudCells,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
+
+        pauseHelpBarBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildBarVertices(
+                HudPauseHelpText,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
+
+        pauseHelpTextBuffer = currentWindow.Graphics.CreateVertexBuffer(
+            BitmapHud.BuildTextVertices(
+                HudPauseHelpText,
+                hudCells,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight));
     }
 
-    // H toggles the full help; the one-line reminder stays visible
-    // while it is hidden.
+    // H toggles the full help even while the simulation is paused; the
+    // pause line stays on top and the one-line reminder shows when the
+    // full block is hidden.
 
     if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.H))
     {
@@ -2050,12 +2403,28 @@ window.Run((currentWindow, deltaTime) =>
         Console.WriteLine($"Help visible: {showHud}.");
     }
 
-    // Keyboard movement and turning (per-axis move tests give wall
-    // sliding against the grid).
+    // P freezes the simulation: movement, enemy AI, animation and the
+    // weapon cooldown all advance by zero seconds while paused, but the
+    // scene keeps rendering and the pause banner stays on screen.
 
-    var moveStep = MoveSpeed * deltaTime;
+    if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.P))
+    {
+        paused = !paused;
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Up))
+        Console.WriteLine(paused ? "Paused." : "Resumed.");
+    }
+
+    var stepSeconds = paused ? 0.0 : deltaTime;
+
+    var mouse = currentWindow.Input.Mouse;
+
+    // W/S or Up/Down walk forward and back. Each axis is tested
+    // separately so a blocked step slides along the wall.
+
+    var moveStep = MoveSpeed * stepSeconds;
+
+    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.W)
+        || currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Up))
     {
         var newX = positionX + directionX * moveStep;
 
@@ -2072,7 +2441,8 @@ window.Run((currentWindow, deltaTime) =>
         }
     }
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Down))
+    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.S)
+        || currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Down))
     {
         var newX = positionX - directionX * moveStep;
 
@@ -2089,16 +2459,85 @@ window.Run((currentWindow, deltaTime) =>
         }
     }
 
-    var turn = 0.0;
+    // A/D and the left/right arrows step sideways along the camera
+    // plane without changing the view direction, so strafing never
+    // turns the player.
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Left))
+    var strafe = 0.0;
+
+    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.A)
+        || currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Left))
     {
-        turn -= TurnSpeed * deltaTime;
+        strafe -= 1.0;
     }
 
-    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Right))
+    if (currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.D)
+        || currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Right))
     {
-        turn += TurnSpeed * deltaTime;
+        strafe += 1.0;
+    }
+
+    if (strafe != 0.0)
+    {
+        var planeLength = Math.Sqrt(planeX * planeX + planeY * planeY);
+
+        if (planeLength > 1e-9)
+        {
+            var sideX = planeX / planeLength * strafe;
+
+            var sideY = planeY / planeLength * strafe;
+
+            var newX = positionX + sideX * moveStep;
+
+            if (Walkable(newX, positionY))
+            {
+                positionX = newX;
+            }
+
+            var newY = positionY + sideY * moveStep;
+
+            if (Walkable(positionX, newY))
+            {
+                positionY = newY;
+            }
+        }
+    }
+
+    // Turning comes from the mouse only: a horizontal pointer delta
+    // while the pointer is inside the client area.
+
+    var turn = 0.0;
+
+    // Mouse look: only frames with the pointer inside the client area
+    // contribute, and the first tracked frame seeds the baseline, so
+    // leaving and re-entering the window never snaps the view. Paused
+    // frames keep the pointer baseline fresh but freeze the turn.
+
+    var pointerInside = mouse.Position.X >= 0.0f
+        && mouse.Position.Y >= 0.0f
+        && mouse.Position.X < currentWindow.Width
+        && mouse.Position.Y < currentWindow.Height;
+
+    if (pointerInside)
+    {
+        if (hasLastMouseX)
+        {
+            turn += (mouse.Position.X - lastMouseX)
+                * MouseTurnSensitivity;
+        }
+
+        lastMouseX = mouse.Position.X;
+
+        hasLastMouseX = true;
+    }
+    else
+    {
+        hasLastMouseX = false;
+    }
+
+    if (paused)
+    {
+        turn = 0.0;
     }
 
     if (turn != 0.0)
@@ -2145,7 +2584,7 @@ window.Run((currentWindow, deltaTime) =>
     {
         if (enemy.State == "Damage")
         {
-            enemy.StateTimer += deltaTime;
+            enemy.StateTimer += stepSeconds;
 
             if (enemy.StateTimer >= 0.25)
             {
@@ -2154,17 +2593,17 @@ window.Run((currentWindow, deltaTime) =>
         }
         else if (enemy.State == "Dying")
         {
-            enemy.StateTimer += deltaTime;
+            enemy.StateTimer += stepSeconds;
 
             while (enemy.StateTimer >= 0.12
-                && enemy.DeathFrame < enemyDeathFrames.Length - 1)
+                && enemy.DeathFrame < enemy.Sprites.Death.Length - 1)
             {
                 enemy.StateTimer -= 0.12;
 
                 enemy.DeathFrame++;
             }
 
-            if (enemy.DeathFrame == enemyDeathFrames.Length - 1
+            if (enemy.DeathFrame == enemy.Sprites.Death.Length - 1
                 && enemy.StateTimer >= 0.12)
             {
                 enemy.State = "Dead";
@@ -2177,7 +2616,7 @@ window.Run((currentWindow, deltaTime) =>
                 }
             }
         }
-        else if (enemy.State is "Walk" or "Attack")
+        else if (enemy.State is "Idle" or "Walk" or "Attack")
         {
             var toPlayerX = positionX - enemy.X;
 
@@ -2186,16 +2625,44 @@ window.Run((currentWindow, deltaTime) =>
             var playerDistance = Math.Sqrt(
                 toPlayerX * toPlayerX + toPlayerY * toPlayerY);
 
-            if (enemy.State == "Attack" && playerDistance > AttackRange * 1.25)
+            // Enemies act only while a straight, unblocked grid path
+            // reaches the player: no chasing through walls, no shots
+            // through pillars.
+
+            var hasSight = HasClearPath(
+                enemy.X,
+                enemy.Y,
+                positionX,
+                positionY);
+
+            if (enemy.State == "Attack"
+                && (!hasSight || playerDistance > AttackRange * 1.25))
             {
-                enemy.State = "Walk";
+                enemy.State = hasSight ? "Walk" : "Idle";
 
                 enemy.StateTimer = 0.0;
             }
 
-            if (enemy.State == "Walk")
+            if (enemy.State == "Idle")
             {
-                if (playerDistance <= AttackRange)
+                if (hasSight)
+                {
+                    enemy.State = playerDistance <= AttackRange
+                        ? "Attack"
+                        : "Walk";
+
+                    enemy.StateTimer = 0.0;
+                }
+            }
+            else if (enemy.State == "Walk")
+            {
+                if (!hasSight)
+                {
+                    enemy.State = "Idle";
+
+                    enemy.WalkTimer = 0.0;
+                }
+                else if (playerDistance <= AttackRange)
                 {
                     enemy.State = "Attack";
 
@@ -2203,7 +2670,7 @@ window.Run((currentWindow, deltaTime) =>
                 }
                 else if (playerDistance >= 1e-6)
                 {
-                    var chaseStep = EnemyMoveSpeed * deltaTime;
+                    var chaseStep = EnemyMoveSpeed * stepSeconds;
 
                     var chaseX = toPlayerX / playerDistance * chaseStep;
 
@@ -2219,49 +2686,56 @@ window.Run((currentWindow, deltaTime) =>
                         enemy.Y += chaseY;
                     }
 
-                    enemy.WalkTimer += deltaTime;
+                    enemy.WalkTimer += stepSeconds;
 
                     while (enemy.WalkTimer >= 0.15)
                     {
                         enemy.WalkTimer -= 0.15;
 
                         enemy.WalkFrame = (enemy.WalkFrame + 1)
-                            % enemyWalkFrames.Length;
+                            % enemy.Sprites.Walk.Length;
                     }
                 }
             }
             else
             {
-                enemy.StateTimer += deltaTime;
+                // The attack cycle lands damage only while the player
+                // stays both in range and in sight.
 
-                while (enemy.StateTimer >= AttackCycle)
+                if (hasSight && playerDistance <= AttackRange)
                 {
-                    enemy.StateTimer -= AttackCycle;
+                    enemy.StateTimer += stepSeconds;
 
-                    PlayOneShot(enemyFireEmitter, enemy.X, enemy.Y);
-
-                    playerHealth -= AttackDamage;
-
-                    Console.WriteLine(
-                        $"An enemy hits you for {AttackDamage}; "
-                        + $"{Math.Max(0, playerHealth)} HP left.");
-
-                    if (playerHealth <= 0)
+                    while (enemy.StateTimer >= AttackCycle)
                     {
-                        Console.WriteLine("You died.");
+                        enemy.StateTimer -= AttackCycle;
 
-                        currentWindow.Close();
+                        PlayOneShot(enemyFireEmitter, enemy.X, enemy.Y);
 
-                        return;
+                        playerHealth -= AttackDamage;
+
+                        Console.WriteLine(
+                            $"An enemy hits you for {AttackDamage}; "
+                            + $"{Math.Max(0, playerHealth)} HP left.");
+
+                        if (playerHealth <= 0)
+                        {
+                            Console.WriteLine("You died.");
+
+                            currentWindow.Close();
+
+                            return;
+                        }
                     }
                 }
             }
         }
     }
 
-    // Weapon switching: 1 selects the pistol, 2 the machine gun, and 3
-    // the shotgun. Switching returns the gun to its idle frame (frame
-    // 0) and clears the cooldown so the first shot is immediate.
+    // Weapon switching: the right mouse button cycles the guns, and 1,
+    // 2, 3 select the pistol, machine gun, or shotgun directly.
+    // Switching returns the gun to its idle frame (frame 0) and clears
+    // the cooldown so the first shot is immediate.
 
     var previousWeapon = selectedWeapon;
 
@@ -2276,6 +2750,10 @@ window.Run((currentWindow, deltaTime) =>
     else if (currentWindow.Input.Keyboard.WasKeyPressed(KeyCode.Number3))
     {
         selectedWeapon = 2;
+    }
+    else if (pointerInside && mouse.WasButtonPressed(MouseButton.Right))
+    {
+        selectedWeapon = (selectedWeapon + 1) % weapons.Count;
     }
 
     if (selectedWeapon != previousWeapon)
@@ -2295,7 +2773,7 @@ window.Run((currentWindow, deltaTime) =>
 
     if (gunFrame > 0)
     {
-        gunFrameTimer += deltaTime;
+        gunFrameTimer += stepSeconds;
 
         var gunSheet = weapons[selectedWeapon];
 
@@ -2314,17 +2792,17 @@ window.Run((currentWindow, deltaTime) =>
         }
     }
 
-    // Shooting: Space fires hitscan shots on the equipped weapon's
-    // cooldown; --autofire is the validation aid that aims at the
-    // nearest living enemy, walks toward it when a wall blocks the
-    // view, and fires once the line of sight is clear, so the combat
-    // loop and the win condition validate headlessly. It holds the
-    // machine gun so the run finishes inside the player's health
-    // budget.
+    // Shooting: the left mouse button or Space fires hitscan shots on
+    // the equipped weapon's cooldown; --autofire is the validation aid
+    // that aims at the nearest living enemy, walks toward it when a
+    // wall blocks the view, and fires once the line of sight is clear,
+    // so the combat loop and the win condition validate headlessly. It
+    // holds the machine gun so the run finishes inside the player's
+    // health budget.
 
     var autoFireReady = false;
 
-    if (autofire)
+    if (autofire && !paused)
     {
         var autoTarget = NearestLivingEnemy();
 
@@ -2350,7 +2828,7 @@ window.Run((currentWindow, deltaTime) =>
 
                 if (toLength >= 1e-6)
                 {
-                    var walkStep = MoveSpeed * deltaTime;
+                    var walkStep = MoveSpeed * stepSeconds;
 
                     var stepX = toX / toLength * walkStep;
 
@@ -2370,11 +2848,14 @@ window.Run((currentWindow, deltaTime) =>
         }
     }
 
-    fireCooldown -= deltaTime;
+    fireCooldown -= stepSeconds;
 
-    if ((autoFireReady
-            || (!autofire
-                && currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Space)))
+    var triggerHeld = (pointerInside
+            && mouse.IsButtonPressed(MouseButton.Left))
+        || currentWindow.Input.Keyboard.IsKeyPressed(KeyCode.Space);
+
+    if (!paused
+        && (autoFireReady || (!autofire && triggerHeld))
         && fireCooldown <= 0.0)
     {
         fireCooldown = weapons[selectedWeapon].FireCooldown;
@@ -2440,11 +2921,22 @@ window.Run((currentWindow, deltaTime) =>
 
     hudAtlasTexture!.Bind(0);
 
-    currentWindow.Graphics.DrawTriangles(
-        showHud ? hudBarBuffer! : hudHintBarBuffer!);
+    if (paused)
+    {
+        currentWindow.Graphics.DrawTriangles(
+            showHud ? pauseHelpBarBuffer! : pauseBarBuffer!);
 
-    currentWindow.Graphics.DrawTriangles(
-        showHud ? hudTextBuffer! : hudHintTextBuffer!);
+        currentWindow.Graphics.DrawTriangles(
+            showHud ? pauseHelpTextBuffer! : pauseTextBuffer!);
+    }
+    else
+    {
+        currentWindow.Graphics.DrawTriangles(
+            showHud ? hudBarBuffer! : hudHintBarBuffer!);
+
+        currentWindow.Graphics.DrawTriangles(
+            showHud ? hudTextBuffer! : hudHintTextBuffer!);
+    }
 
     currentWindow.Graphics.SetBlending(false);
 
@@ -2460,7 +2952,8 @@ window.Run((currentWindow, deltaTime) =>
     }
 });
 
-// One enemy: map position, hit points, animation state (Walk, Attack,
+// One enemy: map position, the sprite family that supplies every
+// animation frame, hit points, animation state (Idle, Walk, Attack,
 // Damage hit flash, Dying through the death frames, Dead), and
 // animation clocks.
 
@@ -2470,9 +2963,11 @@ internal sealed class Enemy
 
     public double Y { get; set; }
 
+    public required EnemySpriteSet Sprites { get; init; }
+
     public int HitPoints { get; set; } = 2;
 
-    public string State { get; set; } = "Walk";
+    public string State { get; set; } = "Idle";
 
     public double StateTimer { get; set; }
 
@@ -2481,6 +2976,29 @@ internal sealed class Enemy
     public double WalkTimer { get; set; }
 
     public int DeathFrame { get; set; }
+}
+
+// One enemy family's decoded frames. Every array holds RGBA pixels of
+// the same width/height; the four walk, two attack and four death
+// frames match the 2dot5D library.
+
+internal sealed class EnemySpriteSet
+{
+    public required string Name { get; init; }
+
+    public required int Width { get; init; }
+
+    public required int Height { get; init; }
+
+    public required byte[] Idle { get; init; }
+
+    public required byte[] Damage { get; init; }
+
+    public required byte[][] Walk { get; init; }
+
+    public required byte[][] Attack { get; init; }
+
+    public required byte[][] Death { get; init; }
 }
 
 // One gun sprite sheet: the decoded pixels stay whole; Frames holds the
@@ -2515,6 +3033,8 @@ internal sealed class GunSheet
     public required int BackgroundGreen { get; init; }
 
     public required int BackgroundBlue { get; init; }
+
+    public required bool[] BackgroundMask { get; init; }
 }
 
 // One detected gun pose inside a sheet: its content rectangle and the

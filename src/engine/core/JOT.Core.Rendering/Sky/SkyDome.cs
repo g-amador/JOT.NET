@@ -116,21 +116,26 @@ public sealed class SkyDome
         float theta,
         float phi)
     {
-        // Equirectangular latitude-longitude layout: V spans the full
-        // sphere (zenith at the image top, horizon at the image centre,
-        // below-horizon rows at the bottom). The old mapping divided by
-        // the dome's below-horizon extent, which pushed the horizon down
-        // into the empty part of the panorama and made the sky look
-        // squashed/upside down.
+        // These panoramas are equirectangular full spheres: the sky
+        // fills the top half and everything from the horizon (V = 0.5)
+        // down is white filler. Map the dome's zenith-to-horizon arc
+        // onto that sky band and hold the below-horizon skirt at the
+        // horizon row, so the white lower half is never sampled.
+        // horizonV stays just above 0.5 so linear filtering never
+        // reaches the first white row.
 
-        const float horizonV = 0.48f;
+        const float horizonV = 0.49f;
+
+        var v = theta <= MathF.PI / 2.0f
+            ? theta / (MathF.PI / 2.0f) * horizonV
+            : horizonV;
 
         return (
             radius * MathF.Sin(theta) * MathF.Cos(phi),
             radius * MathF.Cos(theta),
             radius * MathF.Sin(theta) * MathF.Sin(phi),
             phi / (2.0f * MathF.PI),
-            MathF.Min(theta / MathF.PI, horizonV));
+            v);
     }
 
     private static int WriteTriangle(
