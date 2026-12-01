@@ -16,6 +16,8 @@ internal sealed class SilkAudioSource : IAudioSource
 
     private bool _looping;
 
+    private float _gain = 1.0f;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="SilkAudioSource"/> class.
     /// </summary>
@@ -50,6 +52,17 @@ internal sealed class SilkAudioSource : IAudioSource
         {
             _al.SetSourceProperty(_source, SourceBoolean.Looping, value);
             _looping = value;
+        }
+    }
+
+    /// <inheritdoc/>
+    public float Gain
+    {
+        get => _gain;
+        set
+        {
+            _al.SetSourceProperty(_source, SourceFloat.Gain, value);
+            _gain = value;
         }
     }
 

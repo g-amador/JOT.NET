@@ -54,6 +54,16 @@ public sealed class SoundEmitter
     }
 
     /// <summary>
+    /// Gets or sets the emitter gain (linear volume multiplier). Zero is
+    /// silent and one is the authored level.
+    /// </summary>
+    public float Gain
+    {
+        get => _source.Gain;
+        set => _source.Gain = value;
+    }
+
+    /// <summary>
     /// Gets a value indicating whether the emitter is currently playing.
     /// </summary>
     public bool IsPlaying => _source.IsPlaying;

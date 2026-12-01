@@ -7,6 +7,8 @@ public enum KeyCode
     Space,
     Tab,
     Delete,
+    Backspace,
+    Minus,
 
     A,
     B,

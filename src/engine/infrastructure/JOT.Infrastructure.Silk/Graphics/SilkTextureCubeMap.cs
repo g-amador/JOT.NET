@@ -5,9 +5,11 @@ namespace JOT.Infrastructure.Silk.Graphics;
 /// <summary>
 /// Silk.NET OpenGL implementation of an RGBA cube map texture.
 ///
-/// Rows of each uploaded face are inverted before upload because
-/// decoded image data is ordered top to bottom while the OpenGL
-/// cube map face convention is bottom to top.
+/// Face rows are uploaded in decoded order (top row first), matching
+/// the engine's 2D texture path. OpenGL treats the first uploaded row
+/// as the top of each cube face, so skipping the old row inversion
+/// keeps skydome/skybox panoramas upright; inverting them made the
+/// mountains render above the sky.
 /// </summary>
 internal sealed class SilkTextureCubeMap : ITextureCubeMap
 {
@@ -102,8 +104,6 @@ internal sealed class SilkTextureCubeMap : ITextureCubeMap
 
         for (var i = 0; i < FaceTargets.Length; ++i)
         {
-            var pixels = FlipRows(width, height, faces[i]);
-
             _gl.TexImage2D(
                 FaceTargets[i],
                 0,
@@ -113,7 +113,7 @@ internal sealed class SilkTextureCubeMap : ITextureCubeMap
                 0,
                 PixelFormat.Rgba,
                 PixelType.UnsignedByte,
-                pixels);
+                faces[i]);
         }
 
         _gl.TexParameter(
@@ -154,27 +154,5 @@ internal sealed class SilkTextureCubeMap : ITextureCubeMap
     public void Dispose()
     {
         _gl.DeleteTexture(_texture);
-    }
-
-    private static byte[] FlipRows(
-        int width,
-        int height,
-        byte[] source)
-    {
-        var rowBytes = width * 4;
-
-        var flipped = new byte[source.Length];
-
-        for (var row = 0; row < height; ++row)
-        {
-            System.Buffer.BlockCopy(
-                source,
-                row * rowBytes,
-                flipped,
-                (height - 1 - row) * rowBytes,
-                rowBytes);
-        }
-
-        return flipped;
     }
 }

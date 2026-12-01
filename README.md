@@ -243,7 +243,7 @@ Audio (AudioDemo) - runtime-validated:
 - [x] WAV file (assets/sounds/Weapons/pdp1_fire.wav) loads and plays.
 - [x] Super Mario, Tetris, and Zelda: Song of Storms play from transcribed note tables.
 - [x] All audio is rendered by the engine (no Console.Beep) and plays positionally to the right of the listener.
-- [ ] Any key stops playback early (interactive only).
+- [x] Any key stops playback early (interactive only).
 - [x] Q quits the menu, the device disposes, and the application exits cleanly.
 
 Path Tracing (RayDemo) - runtime-validated:

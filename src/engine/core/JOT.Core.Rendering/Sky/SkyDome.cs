@@ -5,10 +5,10 @@ namespace JOT.Core.Rendering.Sky;
 /// <summary>
 /// Represents a camera-centered panoramic sky dome.
 ///
-/// The geometry is an upper hemisphere extending below the horizon so
-/// it closes against the ground plane; the camera positions it every
-/// frame and shader code samples the panorama by the
-/// latitude-longitude UV layout.
+/// The geometry is a rounded upper hemisphere with a short skirt just
+/// below the horizon so it closes against the ground plane; the camera
+/// positions it every frame and shader code samples the panorama by
+/// the latitude-longitude UV layout.
 /// </summary>
 public sealed class SkyDome
 {
@@ -66,11 +66,12 @@ public sealed class SkyDome
         int slices,
         int stacks)
     {
-        // Extends below the horizon so the dome closes against the
-        // ground plane; 20% covers the far edge of the 20-unit ground
-        // plane from the smoke camera's eye height.
-
-        var maxPolarAngle = MathF.PI / 2.0f * 1.2f;
+        // A short skirt below the horizon closes the seam against the
+        // ground without wrapping the panorama's white lower half
+        // around the dome (which read as a square backdrop). The
+        // below-horizon vertices sample the horizon row, so the skirt
+        // stays sky-coloured.
+        var maxPolarAngle = MathF.PI / 2.0f * 1.03f;
 
         var vertices = new float[slices * stacks * 6 * Mesh.ComponentsPerVertex];
 
@@ -86,10 +87,10 @@ public sealed class SkyDome
                 var phi0 = 2.0f * MathF.PI * slice / slices;
                 var phi1 = 2.0f * MathF.PI * (slice + 1) / slices;
 
-                var a = ComputeVertex(radius, theta0, phi0, slices, maxPolarAngle);
-                var b = ComputeVertex(radius, theta1, phi0, slices, maxPolarAngle);
-                var c = ComputeVertex(radius, theta1, phi1, slices, maxPolarAngle);
-                var d = ComputeVertex(radius, theta0, phi1, slices, maxPolarAngle);
+                var a = ComputeVertex(radius, theta0, phi0);
+                var b = ComputeVertex(radius, theta1, phi0);
+                var c = ComputeVertex(radius, theta1, phi1);
+                var d = ComputeVertex(radius, theta0, phi1);
 
                 current = WriteTriangle(
                     vertices,
@@ -113,16 +114,23 @@ public sealed class SkyDome
     private static (float X, float Y, float Z, float U, float V) ComputeVertex(
         float radius,
         float theta,
-        float phi,
-        int slices,
-        float maxPolarAngle)
+        float phi)
     {
+        // Equirectangular latitude-longitude layout: V spans the full
+        // sphere (zenith at the image top, horizon at the image centre,
+        // below-horizon rows at the bottom). The old mapping divided by
+        // the dome's below-horizon extent, which pushed the horizon down
+        // into the empty part of the panorama and made the sky look
+        // squashed/upside down.
+
+        const float horizonV = 0.48f;
+
         return (
             radius * MathF.Sin(theta) * MathF.Cos(phi),
             radius * MathF.Cos(theta),
             radius * MathF.Sin(theta) * MathF.Sin(phi),
             phi / (2.0f * MathF.PI),
-            theta / maxPolarAngle);
+            MathF.Min(theta / MathF.PI, horizonV));
     }
 
     private static int WriteTriangle(

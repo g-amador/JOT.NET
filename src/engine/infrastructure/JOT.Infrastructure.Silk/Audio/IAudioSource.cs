@@ -19,6 +19,12 @@ public interface IAudioSource
     bool Looping { get; set; }
 
     /// <summary>
+    /// Gets or sets the source gain (linear volume multiplier). Zero is
+    /// silent and one is the authored level.
+    /// </summary>
+    float Gain { get; set; }
+
+    /// <summary>
     /// Gets a value indicating whether the source is currently playing.
     /// </summary>
     bool IsPlaying { get; }

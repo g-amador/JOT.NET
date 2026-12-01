@@ -52,7 +52,11 @@
 // a 64x36 calibration pass. All passes render before any window
 // opens; the finished image then appears in the display window with
 // no progressive preview. Command-line flags keep the original
-// progressive-preview mode for headless validation.
+// progressive-preview mode for headless validation. Every completed
+// pass prints its number, percentage and elapsed time, so a long
+// render shows steady progress instead of only the first and last
+// milestones. Tracing is striped over every logical core by default;
+// --threads N overrides the worker count.
 //
 // Model rendering: an optional triangle mesh imported from
 // assets/models is traversed through a BVH with Möller–Trumbore
@@ -85,6 +89,12 @@ var samplesPerSubPixel = 250;
 var frameLimit = -1;
 var secondsLimit = -1;
 var modelPath = (string?)null;
+
+// Tracing threads default to every logical core; --threads makes the
+// parallel scaling measurable and lets a low-core machine stay
+// responsive while the window redraws.
+
+var threadCount = Environment.ProcessorCount;
 
 var interactiveMode = args.Contains("--interactive") || args.Length == 0;
 
@@ -122,6 +132,10 @@ for (var i = 0; i < args.Length - 1; ++i)
     {
         modelPath = args[i + 1];
     }
+    else if (args[i] == "--threads")
+    {
+        threadCount = int.Parse(args[i + 1]);
+    }
 }
 
 if (width <= 0 || height <= 0)
@@ -140,6 +154,12 @@ if (samplesPerSubPixel <= 0)
 {
     throw new ArgumentException(
         $"Invalid sample count: {samplesPerSubPixel}.");
+}
+
+if (threadCount <= 0)
+{
+    throw new ArgumentException(
+        $"Invalid thread count: {threadCount}.");
 }
 
 // The modified Cornell box, in smallpt's original frame: radius,
@@ -789,7 +809,7 @@ double MeasurePassSeconds()
 
     var nextColumn = -1;
 
-    var workers = new Thread[Environment.ProcessorCount];
+    var workers = new Thread[threadCount];
 
     var calibrationStopwatch =
         System.Diagnostics.Stopwatch.StartNew();
@@ -942,7 +962,38 @@ if (interactiveMode)
 
     if (sceneChoice == 2 && modelPath is null)
     {
-        modelPath = "assets/models/glTF/cow.glb";
+        // The imported-model option offers every glTF asset in
+        // assets/models/glTF instead of a fixed scene. A --model
+        // argument skips the picker.
+
+        var modelChoices = new (string File, string Description)[]
+        {
+            ("cow.glb", "cow"),
+            ("Duck.glb", "rubber duck"),
+            ("Duke.glb", "Duke"),
+            ("p-40_warhawk.glb", "P-40 Warhawk"),
+            ("star_wars_tie_fighter.glb", "TIE fighter"),
+            ("x_wing.glb", "X-wing"),
+        };
+
+        Console.WriteLine();
+        Console.WriteLine("Imported model:");
+
+        for (var index = 0; index < modelChoices.Length; ++index)
+        {
+            Console.WriteLine(
+                $"  {index + 1} - {modelChoices[index].Description} "
+                + $"({modelChoices[index].File})");
+        }
+
+        var modelChoice = AskInt(
+            "Model choice [1]: ",
+            1,
+            modelChoices.Length,
+            1);
+
+        modelPath =
+            $"assets/models/glTF/{modelChoices[modelChoice - 1].File}";
     }
 
     Console.WriteLine();
@@ -1008,14 +1059,16 @@ if (interactiveMode)
 
     Console.WriteLine();
     Console.WriteLine(
-        $"Rendering {width}x{height} with {samplesPerSubPixel} passes; "
+        $"Rendering {width}x{height} with {samplesPerSubPixel} passes "
+        + $"on {threadCount} threads; "
         + "the window opens only after the image is complete.");
 }
 else
 {
     Console.WriteLine(
         $"Rendering {width}x{height}, {samplesPerSubPixel} samples per "
-        + $"subpixel ({samplesPerSubPixel * 4} per pixel), displayed in a "
+        + $"subpixel ({samplesPerSubPixel * 4} per pixel) on "
+        + $"{threadCount} threads, displayed in a "
         + $"{windowWidth}x{windowHeight} window.");
 }
 
@@ -1060,16 +1113,14 @@ var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
 // The render task runs alongside the window loop, advancing the
 // accumulator one full pass (one radiance sample per stratum) at a
-// time, striped over all logical cores through dynamically claimed
-// columns — the C# counterpart of smallpt's OpenMP row loop. The
-// tracing runs on dedicated threads with generous stacks: Russian
-// roulette chains through the mirror and glass surfaces are
-// unbounded by design (smallpt relies on the same), and pooled
-// threads carry only small default stacks. A cyclic barrier pairs
-// every pass release with its completion so pass boundaries are
+// time, striped over the configured tracing threads through
+// dynamically claimed columns — the C# counterpart of smallpt's
+// OpenMP row loop. The tracing runs on dedicated threads with generous
+// stacks: Russian roulette chains through the mirror and glass
+// surfaces are unbounded by design (smallpt relies on the same), and
+// pooled threads carry only small default stacks. A cyclic barrier
+// pairs every pass release with its completion so pass boundaries are
 // exact.
-
-var threadCount = Environment.ProcessorCount;
 
 var activePass = 0;
 
@@ -1170,13 +1221,10 @@ ThreadPool.QueueUserWorkItem(
 
                 passCount = pass + 1;
 
-                if (passCount == 1 || passCount % 25 == 0)
-                {
-                    Console.WriteLine(
-                        $"  pass {passCount}/{passTarget} "
-                        + $"({passCount * 100 / passTarget}%, "
-                        + $"{stopwatch.Elapsed.TotalSeconds:F1}s).");
-                }
+                Console.WriteLine(
+                    $"  pass {passCount}/{passTarget} "
+                    + $"({passCount * 100 / passTarget}%, "
+                    + $"{stopwatch.Elapsed.TotalSeconds:F1}s).");
 
                 Volatile.Write(ref activePass, pass + 1);
 
