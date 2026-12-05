@@ -470,7 +470,9 @@ where no Core abstraction is warranted):
       and CoreMathSmoke grows from 23 to 27 passing checks. Runtime
       evidence (2026-11-25): full solution builds with 0 errors;
       CoreMathSmoke reports all 27 checks PASS; CoreTemplate --frames 3
-      exits 0 with the boom ready but not playing; RayDemo
+      exits 0 with the boom ready but not playing, its sky prompt keeps
+      the defaults on blank input, `--skybox desert` loads the desert
+      set, and `--skydome sky_escape` loads that panorama; RayDemo
       `--model assets/models/glTF/cow.glb` (32x18, 2 passes) reports the
       model centred at (50.0, 8.7, 81.6) and exits 0; RayCastDemo
       --autofire defeats all four enemies and exits 0 with no looping
@@ -486,8 +488,10 @@ before the next; engine additions ride along in Core/Infrastructure):
       OBJ and glTF 2 only; placeholder models baked into the vertex
       layout and textured from assets/textures/materials)
 - [x] Step 3 - Sky containers: sky box AND sky dome both loadable,
-      S key cycles Off / Dome / Box; desert cube map, midafternoon
-      panorama (all three modes capture-verified)
+      B key toggles Dome / Box (Off stays on --sky); every resolvable
+      skybox set and skydome panorama in assets/textures is selectable
+      from the terminal (10-second default timeout) or through
+      --skybox/--skydome (all three modes capture-verified)
 - [x] Step 4 - Directional light + shadow maps (sun-like light over
       the scene, depth-only shadow render target, Lambert diffuse with
       a manual depth-compare shadow test; capture-verified: cow/
@@ -870,6 +874,17 @@ Core/Infrastructure only when the demo cannot proceed without them):
       RayDemo is the primary adaptation candidate (its tracer is
       demo-local and embarrassingly parallel per stratum).
 
+- [ ] RayDemo GPU path tracing (later, outside Core and
+      Infrastructure): move the tracer to fragment/compute shaders
+      once the rendering capability exists. It is blocked on float
+      render targets and pixel readback; the current graphics layer
+      exposes only RGBA8 textures and no float targets or compute
+      dispatch. Nothing is scaffolded in Core or Infrastructure per
+      the no-future-phase rule; the CPU tracer stays the validated
+      fallback. When started, the render-target/readback port belongs
+      to the demo/GPU layer work, and RayDemo keeps `--threads` for
+      comparing both backends.
+
 # CURRENT STATUS
 
 ## Phase 1 — JOT.Infrastructure.Silk
@@ -919,6 +934,7 @@ Rendering (CoreTemplate):
 - [x] Core.Rendering.Meshes.Mesh implements IMesh without referencing any third-party namespace.
 - [x] SimpleRenderer draws meshes through a camera's view and projection matrices.
 - [x] The CoreTemplate scene renders for a frame budget and the application exits cleanly (exit 0).
+- [x] Camera selection and sky selection: CoreTemplate opens in the Duke-following third-person camera. The terminal first lists the six camera views and a 10-second timeout keeps `duke-third-person`; the sky prompt follows, first asking whether to load a skybox or a skydome and then listing only that kind's choices before the window opens. A 10-second timeout keeps the current sky at the first step and the current texture for the chosen kind at the second, and `--camera`, `--skybox`, `--skydome` and `--sky` set the same choices directly, while `--no-prompt` skips both prompts. The face resolver accepts the bundled `rt/lf/up/dn/bk/ft`, `PX/NX/PY/NY/PZ/NZ` and compass/top-bottom names. `1` rotates the floor face (and the flat sand plane), `2` rotates the ceiling face, `3` swaps the left/right wall images and `4` swaps the front/back wall images, each rebuilding the cube map immediately. The box is a fixed world object whose bottom sits on `y = 0` at the world origin and never follows the camera, so switching cameras or moving Duke up/down with Z/X leaves it in place. The shader samples from the box centre so each wall shows the complete side-face texture, with the image horizon at mid-height. The box grass and sand floors span exactly the wall footprint (200 x 200), so the floor ends at the wall bases, and the sand image maps once across the full plane. Duke can approach each box wall to within 5 units (`SkyBoxSize/2 - 5`), and the third-person boom is clamped inside the box at the wall. The dome is fixed at the origin too, with its horizon on `y = 0`, so it no longer rises or lowers with the camera; Duke can walk to within 5 units of the dome wall (`SkyDomeRadius - 5`), the startup orbit camera stays inside it, and the third-person boom is pulled in at the wall so the shell never blocks the view. `Z`/`X` raise and lower Duke while the Duke-following cameras track him; `F` resets only his height to `y = 0` without changing his X/Z position, `O` returns him to the origin `(0, 0, 0)` without changing his facing, and his ground speed is 5 units per second (twice the original 2.5).
 
 Audio (AudioDemo):
 - [x] Native OpenAL binaries are provisioned for the harness (OpenAL.Soft).
@@ -1031,6 +1047,23 @@ and exits 0 on an injected quick Escape tap. Earlier evidence
 (2026-11-23) remains valid for the mouse input, BVH and glTF round-trip
 steps.
 
+Update (2026-12-05): CoreTemplate opens in the Duke-following
+third-person camera, and the terminal first asks for a starting camera
+(10-second timeout keeps `duke-third-person`) before the box/dome sky
+prompt. Key `1` rotates the floor face (and the flat sand plane), `2`
+rotates the ceiling face, `3` swaps the left/right wall images and `4`
+swaps the front/back wall images; each press rebuilds the cube map and
+the sand floor texture immediately. The two-step sky prompt keeps the current sky on blank input
+at the type step and the current texture on blank input at the asset
+step; the fixed skydome stays at the origin with its horizon on
+`y = 0`, Duke's walkable radius is `SkyDomeRadius - 5` in dome mode and
+`SkyBoxSize/2 - 5` from each box wall in box mode, the box grass and
+sand floors span exactly `+/-100` on X/Z with the sand image mapped
+once, `O` returns Duke to `(0, 0, 0)` without changing his facing, and
+his ground speed is 5 units per second. All six cameras exit 0 in box,
+dome and sky-off modes, and the full solution still builds with 0
+errors.
+
 # CORE TEMPLATE VALIDATION
 
 Status: COMPLETED (2026-11-23)
@@ -1089,8 +1122,8 @@ FileNotFoundException pointing at the missing model path):
 | assets/models/obj/cone.obj        | mountain cone | cone next to a test emitter  |
 | assets/models/obj/sphere.obj      | sphere        | sand-textured ground sphere  |
 | assets/textures/materials/*       | materials     | external OBJ material textures (Cow/Duke use material colors) |
-| assets/textures/skybox/desert     | desert sky    | the active sky box container |
-| assets/textures/skydome/*.jpg     | panorama sky  | the active sky dome container|
+| assets/textures/skybox/*          | skybox sets   | selectable sky box containers (majestic default) |
+| assets/textures/skydome/*.jpg     | panorama sky  | selectable sky dome containers (sky_englishspring default) |
 
 The former cow.obj and fighter.obj placeholders are superseded by the
 glTF set (the files remain in assets/models/obj as loadable assets).

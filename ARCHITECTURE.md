@@ -251,6 +251,13 @@ Validation and display conventions:
     `assets/models` model through the Assimp glue, and maps material
     diffuse colors while keeping the sphere-only Cornell box as the
     default scene.
+  - RayDemo GPU tracing (later work outside Core/Infrastructure):
+    moving the path tracer to fragment/compute shaders would need
+    float render targets and pixel readback, while the current
+    graphics layer exposes only RGBA8 textures and no float targets
+    or compute dispatch. The CPU tracer — striped over logical cores,
+    with `--threads` to compare scaling — remains the validated
+    fallback.
   - Voxel editor: a keyboard-and-mouse block construction demo that
     exports text glTF 2.0 (`.gltf` plus `.bin`) demo-locally and
     reloads the grid for further editing; Assimp validates the written
@@ -263,6 +270,41 @@ Validation and display conventions:
     all three bounding volumes, and moves Duke with WASD against the
     other instances' sphere/AABB/OBB volumes; Core.Math gained OBB-OBB
     SAT and the AABB-OBB and sphere-box helpers that pipeline uses.
+  - Camera and sky selection (CoreTemplate): the template opens in the
+    Duke-following third-person camera. Before the window opens the
+    terminal first lists the six camera views (10-second timeout keeps
+    `duke-third-person`), then asks whether to load a skybox or a
+    skydome and lists only that kind's available choices; a second
+    10-second timeout keeps the current sky at the type step and the
+    current texture for the chosen kind at the asset step, and
+    `--camera`, `--skybox`, `--skydome` and `--sky` set the same choices
+    directly, while `--no-prompt` skips both prompts. The face resolver
+    accepts the bundled
+    `rt/lf/up/dn/bk/ft`, `PX/NX/PY/NY/PZ/NZ` and compass/top-bottom file
+    names. Keys `1`-`4` adjust individual face
+    images: `1` rotates the floor face (and the flat sand
+    plane), `2` rotates the ceiling face, `3` swaps the left/right wall
+    images and `4` swaps the front/back wall images; each press rebuilds
+    the cube map and the flat floor texture immediately. The box is a
+    fixed world object: its bottom sits on
+    `y = 0` at the world origin and it never follows the camera, so
+    switching cameras or moving Duke up/down with Z/X leaves it in
+    place. The shader samples from the box centre so each wall shows
+    the complete side-face texture, with the image horizon at
+    mid-height. The box grass and sand floors span exactly the wall
+    footprint (200 x 200), so the floor ends at the wall bases, and the
+    sand image maps once across the full plane. Duke can approach each
+    box wall to within 5 units (`SkyBoxSize/2 - 5`), and the
+    third-person boom is clamped inside the box at the wall. The dome
+    is fixed at the origin as well, with its horizon on `y = 0`, so it
+    no longer rises or lowers with the camera; Duke's walkable radius is
+    `SkyDomeRadius - 5`, which lets him approach the wall while keeping
+    the startup orbit camera inside the dome, and the third-person boom
+    is pulled in at the wall so the shell never blocks the view. `Z`/`X`
+    raise and lower Duke while the Duke-following cameras track him;
+    `F` resets only his height, `O` returns him to the origin without
+    changing his facing, and his ground speed is 5 units per second
+    (twice the original 2.5).
 
 # Layer Dependencies
 
