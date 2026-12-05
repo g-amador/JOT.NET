@@ -8,7 +8,7 @@
     <Project Path="demos/CoreMathSmoke/CoreMathSmoke.csproj" />
     <Project Path="demos/RayCastDemo/RayCastDemo.csproj" />
     <Project Path="demos/RayDemo/RayDemo.csproj" />
-    <Project Path="demos/VoxelEditor/VoxelEditor.csproj" />
+    <Project Path="demos/VoxelEditor/VoxelEditorDemo.csproj" />
   </Folder>
   <Folder Name="/Engine/" />
   <Folder Name="/Engine/Core/">

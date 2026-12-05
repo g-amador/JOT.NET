@@ -3,12 +3,12 @@ using JOT.Core.Rendering.Meshes;
 namespace JOT.Core.Rendering.Sky;
 
 /// <summary>
-/// Represents a camera-centered panoramic sky dome.
+/// Represents a panoramic sky dome.
 ///
 /// The geometry is a rounded upper hemisphere with a short skirt just
-/// below the horizon so it closes against the ground plane; the camera
-/// positions it every frame and shader code samples the panorama by
-/// the latitude-longitude UV layout.
+/// below the horizon so it closes against the ground plane; callers
+/// place it (the template fixes it at the origin) and shader code
+/// samples the panorama by the latitude-longitude UV layout.
 /// </summary>
 public sealed class SkyDome
 {

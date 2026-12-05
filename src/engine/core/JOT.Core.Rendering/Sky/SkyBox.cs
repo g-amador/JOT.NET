@@ -3,11 +3,13 @@ using JOT.Core.Rendering.Meshes;
 namespace JOT.Core.Rendering.Sky;
 
 /// <summary>
-/// Represents a camera-centered sky cube textured through a cube map.
+/// Represents a sky cube textured through a cube map.
 ///
-/// The geometry is a full cube centered on the origin; the camera
-/// positions it every frame and shader code samples the cube map by
-/// the local vertex position, which then acts as the view direction.
+/// The geometry spans 0..size in Y, so its floor sits at the local
+/// origin and the walls and ceiling rise above it; it is centred on
+/// X/Z. Callers place it, and shader code samples the cube map by the
+/// direction from a fixed sampling point, which then acts as the view
+/// direction. There is no geometry below the local origin.
 /// </summary>
 public sealed class SkyBox
 {
@@ -45,9 +47,9 @@ public sealed class SkyBox
 
         const int VerticesPerFace = 6;
 
-        // One triangle pair per face, ordered as cube map faces bind on
-        // upload: positive X, negative X, positive Y, negative Y,
-        // positive Z, negative Z.
+        // One triangle pair per face, ordered +Z, -Z, +X, -X, +Y, -Y.
+        // Sampling is by direction, so the order only matters to callers
+        // that slice the geometry (for example to drop the -Y floor).
 
         var faces = new[]
         {
@@ -78,7 +80,10 @@ public sealed class SkyBox
                 var corner = cornerPattern[i] * 3;
 
                 vertices[current++] = corners[corner + 0];
-                vertices[current++] = corners[corner + 1];
+                // The face table is centred on the origin. Shift Y up by
+                // half so the finished cube spans 0..size with its floor
+                // exactly at the local origin and no geometry below it.
+                vertices[current++] = corners[corner + 1] + half;
                 vertices[current++] = corners[corner + 2];
                 vertices[current++] = 1.0f;
                 vertices[current++] = 1.0f;
