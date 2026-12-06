@@ -42,6 +42,9 @@ public enum KeyCode
     /// <summary>Function key F5 (named after the Silk.NET mapping).</summary>
     F5,
 
+    /// <summary>Function key F7 (named after the Silk.NET mapping).</summary>
+    F7,
+
     /// <summary>Function key F9 (named after the Silk.NET mapping).</summary>
     F9,
 

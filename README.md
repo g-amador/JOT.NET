@@ -23,11 +23,11 @@ JOT.NET is currently **experimental and not production ready**. Current prioriti
 - Engine architecture established (Infrastructure + Core layers)
 - Infrastructure layer implemented and runtime-validated
 - Core engine systems (Math, Rendering, Audio) implemented and runtime-validated
-- Core Template validation is complete (Steps 1-9 closed 2026-11-23; only the human-keypress AudioDemo early-stop check remains as a documented manual follow-up); the four pre-Toolkits common-layer steps are implemented and runtime-validated
+- Core Template validation is complete (Steps 1-9 closed 2026-11-23; the AudioDemo early stop was confirmed interactively on 2026-12-05); the four pre-Toolkits common-layer steps are implemented and runtime-validated
 - RayDemo now has a terminal-first interactive render setup: the terminal asks for the pass budget and one of five standard resolutions with measured time estimates, then renders every pass before opening the window, which shows only the finished image. The optional second scene imports an assets/models triangle mesh and renders it through a demo-local BVH with Möller–Trumbore intersection; the model is centred on the floor with the mirror and glass spheres hidden, and the image displays upright.
-- VoxelEditor provides a Minecraft-style construction world with mouse look, WASD flying, wheel material selection, left-place/right-remove editing, and lossless text glTF 2.0 save/load (`.gltf` plus `.bin`). Its controls are drawn on screen with H toggling the help.
+- VoxelEditor provides a Minecraft-style construction world with mouse look, WASD flying, textured blocks by default (`T` switches between textures and flat colors), an on-screen texture palette (`P`) backed by `assets/textures/materials` with `None` as the default, left-place/right-remove editing, and lossless single-file text glTF 2.0 save/load (`.gltf` with an embedded buffer) in `assets/models/voxel`. F5 saves the next increment of the current model name (`demo-check` → `demo-check1` → `demo-check2`), F7 deletes a selected model, F9 loads a model, and the help starts hidden until H is pressed.
 - RayCastDemo provides a playable Wolfenstein-style 2.5D raycasting level with textured walls, animated enemy sprites, three weapons, hitscan combat, one-shot positional audio, and on-screen controls.
-- Completed pre-Phase 3 steps (no Toolkits/Framework dependency): (1) mouse input in the Silk input context, (2) RayDemo triangle-mesh + BVH rendering, (3) the VoxelEditor that saves text glTF 2.0 (`.gltf`, non-binary) and reloads it for further editing, and (4) demo polish with a shared on-screen HUD, live material colors, all three bounding volumes and Duke collision movement. The written glTF file is also imported through Assimp in the demo's headless self-test.
+- Completed pre-Phase 3 steps (no Toolkits/Framework dependency): (1) mouse input in the Silk input context, (2) RayDemo triangle-mesh + BVH rendering, (3) the VoxelEditor that saves a single-file text glTF 2.0 document (`.gltf`, non-binary, embedded buffer) and reloads it for further editing, and (4) demo polish with a shared on-screen HUD, live material colors, all three bounding volumes and Duke collision movement. The written glTF file is also imported through Assimp in the demo's headless self-test.
 - Planned: a full-stack 3D FPS level demo once all layers are complete, growing RayDemo into a Quake II-like game/engine demo with numbered levels and a level-select menu; later Toolkits/Framework features (ECS, Physics, Scenes, Assets) will migrate the demos' hand-rolled gameplay plumbing without redesigning their renderers.
 - Networking architecture prepared for later MMO support
 
@@ -54,7 +54,7 @@ JOT.NET is designed around the following objectives:
 6. [🛠️ Technology Stack](#technology-stack)
 7. [⚙️ Installation](#installation)
 8. [🚀 Usage](#usage)
-9. [🧪 Templates](#templates)
+9. [🎮 Demos and Templates](#demos-and-templates)
 10. [🤝 Contributing](#contributing)
 11. [📄 License](#license)
 12. [📬 Contact](#contact)
@@ -146,6 +146,7 @@ JOT.NET/
 ├── assets/
 │   ├── HOG2/                       # Benchmark maps for pathfinding research
 │   ├── models/                     # Wavefront OBJ (.obj) + glTF 2 (.gltf/.glb) library
+│   ├── screenshots/                # Demo and template captures used by this README
 │   ├── sounds/                     # Game-ready PCM WAV library (categorized)
 │   └── textures/                   # Texture library (materials, skybox, skydome)
 ├── LICENSE                         # License details
@@ -249,7 +250,7 @@ Audio (AudioDemo) - runtime-validated:
 - [x] WAV file (assets/sounds/Weapons/pdp1_fire.wav) loads and plays.
 - [x] Super Mario, Tetris, and Zelda: Song of Storms play from transcribed note tables.
 - [x] All audio is rendered by the engine (no Console.Beep) and plays positionally to the right of the listener.
-- [x] Any key stops playback early (interactive only).
+- [x] Any key stops playback early (interactive only; confirmed 2026-12-05).
 - [x] Q quits the menu, the device disposes, and the application exits cleanly.
 
 Path Tracing (RayDemo) - runtime-validated:
@@ -263,11 +264,15 @@ Path Tracing (RayDemo) - runtime-validated:
 
 Voxel editing (VoxelEditor) - runtime-validated:
 - [x] Sparse block grid with left-click placement, right-click removal, center-screen ray/AABB picking, and a target outline.
-- [x] Flying first-person camera: TAB or a click captures the mouse, WASD moves, SPACE/SHIFT fly up/down; the wheel or 1-6 selects the six block materials.
-- [x] On-screen controls use the shared bitmap HUD; H toggles the full help and a persistent `H HELP` reminder stays visible when it is hidden.
-- [x] F5 saves text glTF 2.0 (`.gltf` JSON plus a sidecar `.bin`) and F9 reloads it; the exact grid is stored in standard glTF `extras` so enclosed blocks survive the round trip.
-- [x] `--self-test` runs headlessly: export, reload equality, sidecar presence, and Assimp import of every visible triangle all pass.
-- [x] `dotnet run --project src/demos/VoxelEditor` flags: `--file <path>`, `--load`, `--frames`, `--seconds`, `--self-test`.
+- [x] Flying first-person camera: TAB or a click captures the mouse, WASD moves, SPACE/SHIFT fly up/down; `P` opens an on-screen texture palette built from `assets/textures/materials`, with `None` as the default and no 1-6 material keys.
+- [x] Blocks render textured by default; `T` toggles between textured and flat-colored rendering without changing the placed grid.
+- [x] The palette shows a real texture swatch per material and is navigated with the wheel or arrow keys; clicking a row applies it immediately.
+- [x] On-screen controls use the shared bitmap HUD; the help starts hidden, H shows it, and a persistent `H HELP` reminder stays visible when it is hidden.
+- [x] Escape dismisses the texture palette, load picker or delete picker when one is open; with no panel open it closes the editor.
+- [x] F5 saves the next increment of the current model name (`demo-check` → `demo-check1` → `demo-check2`), skipping names already in the folder. Saves are single-file text glTF 2.0 (`.gltf` with the buffer embedded as a base64 data URI), so the model folder holds only `.gltf` models and no sidecar `.bin`; F9 lists the `.gltf` files in that folder and reloads the selected one. The exact grid is stored in standard glTF `extras` so enclosed blocks survive the round trip.
+- [x] F7 opens a model-delete picker: Up/Down, the wheel or a click selects a `.gltf`, Enter deletes that one model, and Esc cancels without deleting.
+- [x] `--self-test` runs headlessly: texture atlas build, per-material face UV mapping, naming increments, single-model delete, embedded-buffer export with no sidecar, reload equality, and Assimp import of every visible triangle all pass.
+- [x] `dotnet run --project src/demos/VoxelEditor` flags: `--folder <path>`, `--name <name>`, `--file <path>`, `--save <name>`, `--load`, `--frames`, `--seconds`, `--self-test`.
 
 Raycasting (RayCastDemo) - runtime-validated:
 - [x] Wolfenstein-style 2.5D raycasting (per-column DDA walk, textured y-side-shaded wall slices - cement, concrete, brick - with flat colors retired).
@@ -296,13 +301,16 @@ RayDemo triangle meshes (RayDemo):
 
 Voxel editor (VoxelEditor):
 - [x] First-person keyboard + mouse block placement and removal on a grid.
-- [x] Wheel selects the block material; the targeted cell updates.
-- [x] Text glTF 2.0 export writes `.gltf` plus `.bin`, and Assimp imports the result.
-- [x] Save → load restores the exact voxel grid for further editing.
+- [x] P opens the texture palette (wheel/arrow keys or click), and the next placed block uses the selected texture; the default is None.
+- [x] Textured blocks are the default; T switches between textured and flat-colored rendering.
+- [x] Text glTF 2.0 export writes a single `.gltf` with an embedded buffer (no `.bin`), and Assimp imports the result.
+- [x] F5 increments the current model name on every save, F7 deletes a selected model, and save → load restores the exact voxel grid for further editing.
 
 Validation evidence (2026-11-25): full solution build 0 errors; CoreMathSmoke passes all 27 checks; CoreTemplate --frames 3 exits 0 with the one-shot boom ready but silent; CoreTemplate's sky prompt keeps the defaults on blank input, `--skybox desert` loads the desert set, `--skydome sky_escape` loads that panorama, and all six cameras exit 0; RayDemo default and `--model assets/models/glTF/cow.glb` runs exit 0 (model centred at 50.0, 8.7, 81.6); RayCastDemo --autofire defeats all four enemies with one-shot audio only and exits 0; VoxelEditor --frames 3 exits 0, a quick Escape tap exits 0, and `--self-test` reports 160 blocks, 744 visible-face triangles, exact reload equality, and 744 Assimp triangles. Earlier evidence (2026-11-23) remains valid for the mouse input, BVH and glTF round-trip steps.
 
 Update (2026-12-05): CoreTemplate now opens in the Duke-following third-person camera. The terminal first asks for a starting camera (10-second timeout keeps `duke-third-person`) and then shows the skybox/skydome prompt. The sky prompt asks for a skybox or skydome first and then lists only that kind's choices; blank input at either step keeps the current sky or the current texture for the chosen kind. The skydome is fixed at the origin with its horizon on `y = 0`, Duke's walkable radius is `SkyDomeRadius - 5` in dome mode and `SkyBoxSize/2 - 5` from each box wall in box mode, the box grass and sand floors span exactly `±100` on X/Z with the sand image mapped once, and `O` returns Duke to `(0, 0, 0)` without changing his facing. Keys `1`-`4` adjust the sky box faces at runtime (`1` floor, `2` ceiling, `3` left/right walls, `4` front/back walls). All six cameras exit 0 in box, dome and sky-off modes, and the full solution still builds with 0 errors.
+
+Update (2026-12-06): VoxelEditor now starts with the help hidden (H shows it), opens the texture palette with `P`, and toggles textured/flat-colored blocks with `T` (textured is the default). `F5` saves the next increment of the current model name (`demo-check.gltf` → `demo-check1.gltf` → `demo-check2.gltf`), skipping names that already exist. Models are single-file text glTF 2.0 documents: the buffer is embedded as a base64 data URI, so the save/load folder holds only `.gltf` files and no sidecar `.bin`. The self-test now covers atlas build, per-material face UV mapping (all six faces sample the correct tile), name incrementing, single-model delete, embedded-buffer export with no sidecar, exact reload and Assimp import (12 checks); the starter `demo-check` model was rewritten with an embedded buffer and its sidecar was removed. Escape dismisses an open texture palette or load picker and closes the editor only when no panel is open; an interactive F9 → Esc → Esc run kept the editor alive after the first press and closed it after the second. `F7` opens a model-delete picker: Up/Down, the wheel or a click selects a `.gltf`, Enter deletes exactly that file, and Esc cancels. An interactive run with two temporary models removed only the selected one, left the other in place, and kept the editor running.
 
 [Back to Table of Contents](#toc)
 
@@ -314,7 +322,7 @@ To launch a project:
 
 ```bash
 dotnet run --project src/templates/CoreTemplate
-# PR
+# Full template (Phase 4 placeholder)
 dotnet run --project src/templates/FullTemplate
 # Minecraft-style voxel editor and text glTF round trip
 dotnet run --project src/demos/VoxelEditor
@@ -324,10 +332,37 @@ dotnet run --project src/demos/VoxelEditor
 
 ---
 
-## 🧪 <a name="templates">Templates</a>
+## 🎮 <a name="demos-and-templates">Demos and Templates</a>
 
-- Core Template: Demonstrates the minimum viable engine setup (`Infrastructure + Core`).
-- Full Template: Demonstrates the complete stack (`Infrastructure + Core + Toolkits + Framework`).
+Every demo is a standalone application built only on **Infrastructure + Core**. Each one proves a subsystem end to end, runs without Toolkits or Framework, and can be launched directly from the repository. The animated captures below live in `assets/screenshots/` and link to their full-size GIFs.
+
+### Demos
+
+| AudioDemo | RayDemo |
+|:---:|:---:|
+| [![AudioDemo](assets/screenshots/AudioDemo.gif)](assets/screenshots/AudioDemo.gif) | [![RayDemo](assets/screenshots/RayDemo.gif)](assets/screenshots/RayDemo.gif) |
+| Positional OpenAL audio, procedural synthesis and WAV playback. | CPU Monte Carlo path tracer with BVH model rendering. |
+
+| RayCastDemo | VoxelEditor |
+|:---:|:---:|
+| [![RayCastDemo](assets/screenshots/RayCastDemo.gif)](assets/screenshots/RayCastDemo.gif) | [![VoxelEditor](assets/screenshots/VoxelEditorDemo.gif)](assets/screenshots/VoxelEditorDemo.gif) |
+| Wolfenstein-style 2.5D raycasting FPS with combat and audio. | Minecraft-style voxel editor with textured blocks and glTF save/load. |
+
+- **AudioDemo** — validates `JOT.Core.Audio` on the OpenAL glue: device and listener lifecycle, engine-synthesized sine tones, WAV files, transcribed melodies and positional playback. Run it with `dotnet run --project src/demos/AudioDemo`.
+- **CoreMathSmoke** — console-only validation of `JOT.Core.Math`: transforms, rays, planes, bounding volumes, frusta, and the intersection helpers used by the demos. It has no window and no capture. Run it with `dotnet run --project src/demos/CoreMathSmoke`.
+- **RayDemo** — a smallpt-faithful CPU path tracer rendered into an engine window, with an optional imported triangle mesh through a demo-local BVH. It proves the rendering and image-upload path without the raster pipeline. Run it with `dotnet run --project src/demos/RayDemo`.
+- **RayCastDemo** — a playable Wolfenstein-style 2.5D FPS: textured walls, enemy billboards, three weapons, hitscan combat and one-shot positional audio. It shows how far the Infrastructure + Core layers go for a complete game loop. Run it with `dotnet run --project src/demos/RayCastDemo`.
+- **VoxelEditor** - a Minecraft-style construction world with mouse look, flying movement, textured blocks by default, an on-screen texture palette (`P`) from `assets/textures/materials`, and lossless single-file text glTF 2.0 save/load (F5 increments the current model name, F7 deletes a selected model). It validates mouse input, texture atlases and the demo-local glTF round trip. Run it with `dotnet run --project src/demos/VoxelEditor`.
+
+### Templates
+
+| Core Template |
+|:---:|
+| [![Core Template](assets/screenshots/CoreTemplate.gif)](assets/screenshots/CoreTemplate.gif) |
+
+**Core Template** (`src/templates/CoreTemplate`) is the reference application for the minimum viable engine. It uses only **Infrastructure + Core** and validates the complete scene pipeline end to end: windowing and input, six camera views, directional lighting and shadows, OBJ/glTF model loading, selectable skybox and skydome, debug volumes, the shared bitmap HUD, and positional audio. Start from it when a project should stay dependency-light. Run it with `dotnet run --project src/templates/CoreTemplate`.
+
+**Full Template** (`src/templates/FullTemplate`) is the counterpart that **will** demonstrate the complete engine stack — **Infrastructure + Core + Toolkits + Framework** — using the same scenario expressed through the higher-level services. Its purpose is twofold: show the full set of engine capabilities, and show the **reduction in application code** compared with the Core Template, because scenes, asset management, application lifecycle and gameplay plumbing move into Toolkits and Framework. It is a Phase 4 target and is currently a placeholder; the Core Template remains the validated reference until those layers land.
 
 [Back to Table of Contents](#toc)
 

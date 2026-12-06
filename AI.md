@@ -121,6 +121,7 @@ JOT.NET/
     │       ├── VoxelGeometry.cs
     │       ├── VoxelGltfExporter.cs
     │       ├── VoxelGltfImporter.cs
+    │       ├── VoxelTextures.cs
     │       └── VoxelWorld.cs
     ├── docs/
     │   ├── incremental-fluids/
@@ -385,7 +386,7 @@ Optional higher-level features:
 Roadmap progress:
 ✅ Phase 1 - Infrastructure
 ✅ Phase 2 - Core
-✅ Core Template validation (Steps 1-9 complete and closed 2026-11-23; the single interactive AudioDemo any-key early-stop check is recorded as a manual follow-up because redirected input carries no key events)
+✅ Core Template validation (Steps 1-9 complete and closed 2026-11-23; the interactive AudioDemo any-key early stop was confirmed by a human key press on 2026-12-05)
 ✅ Pre-Phase 3 common-layer steps (Steps 10-13 complete and runtime-validated; no Toolkits or Framework dependency)
 ⬜ Phase 3 - Toolkits
 ⬜ Phase 4 - Framework
@@ -426,21 +427,30 @@ where no Core abstraction is warranted):
       for the imported mesh.
 - [x] Step 12 - Minecraft-style voxel model editor demo: a
       keyboard-and-mouse construction world with block placement and
-      removal on a grid, a first-person camera, material selection and
-      text glTF 2.0 export (`.gltf` JSON plus a sidecar `.bin`) that
-      reloads for further editing. Export stays demo-local; the
-      existing Assimp importer validates that the written glTF loads,
-      while a demo-local reader restores the exact voxel grid. No
-      Toolkits or Framework dependency. Runtime-validated (2026-11-23):
-      `--self-test` writes a text `.gltf` and sidecar `.bin`, reloads
-      the exact 160-block grid (including a fully enclosed block that
+      removal on a grid, a first-person camera, an on-screen texture
+      palette, and text glTF 2.0 export (a single `.gltf` with its
+      buffer embedded as a base64 data URI) that reloads for further
+      editing. Export stays demo-local; the existing Assimp importer
+      validates that the written glTF loads, while a demo-local reader
+      restores the exact voxel grid. No Toolkits or Framework dependency.
+      Runtime-validated (2026-12-06): `--self-test` writes a single text
+      `.gltf` with an embedded buffer and no sidecar `.bin`, reloads the
+      exact 160-block grid (including a fully enclosed block that
       contributes no faces), and Assimp imports all 744 visible-face
-      triangles; the windowed demo closes after 5 frames with 0
-      errors; an interactive F5 save wrote a 19,610-byte `.gltf` plus
-      53,424-byte `.bin`, and `--load` restored its 133 blocks and
-      exited 0. Controls: TAB/click captures the mouse, WASD moves,
-      SPACE/SHIFT fly, the wheel or 1-6 selects a material, left
-      places, right removes, F5 saves, F9 loads, ESC closes.
+      triangles; every face UV lands inside its material's atlas tile, so
+      all six faces of every block sample the correct texture; the
+      windowed demo closes after 3 frames with 0 errors;
+      an F5 save writes the next increment of the current model name
+      (`demo-check` -> `demo-check1` -> `demo-check2`), and
+      `--load demo-check` restored its 133 blocks and exited 0. Controls:
+      TAB/click captures the mouse, WASD moves, SPACE/SHIFT fly, P opens
+      the texture palette (wheel, arrow keys or click; default None), T
+      toggles textured and flat-colored blocks (textured by default),
+      left places, right removes, F5 saves the next incremented model
+      name, F7 opens the delete picker and removes the selected model,
+      F9 loads a model from that folder, H shows the help (hidden
+      by default), and ESC closes the open panel or, when no panel is
+      open, the editor.
 - [x] Step 13 - Demo polish and shared on-screen HUD: a reusable
       code-generated bitmap HUD (`JOT.Core.Rendering/Hud/BitmapHud`)
       bakes an uppercase 5x7 font atlas (A-Z, 0-9, `-./:|`, a dark
@@ -607,11 +617,11 @@ before the next; engine additions ride along in Core/Infrastructure):
       Audio is runtime-validated by AudioDemo driven through
       redirected choices 1, 2, 3, 4, 5 and Q: device opens, listener
       synchronizes, sine/WAV/three melodies all finish, "Audio closed
-      normally.", exit 0. The only checklist line that still needs a
-      human is the interactive any-key early stop (redirected stdin
-      has no key events). Engine fixes found while closing the
-      checklist: SilkKeyboard now latches key-down edges from the
-      backend's press events instead of polling a previous-frame
+      normally.", exit 0. The interactive any-key early stop is not
+      reachable from redirected stdin (no key events); it was confirmed
+      by a human key press on 2026-12-05. Engine fixes found while
+      closing the checklist: SilkKeyboard now latches key-down edges from
+      the backend's press events instead of polling a previous-frame
       snapshot: one physical press reports exactly one edge, even when
       it is released between frames, and GLFW's auto-repeat never adds
       more edges, so a held toggle cannot flicker. Held input stays
@@ -916,7 +926,7 @@ Build and runtime validation have been performed.
 
 Full Phase 2 validation checklist:
 
-Validation basis (2026-11-19): Math items are runtime-validated by CoreMathSmoke; Rendering items are runtime-validated by CoreTemplate; Audio items are runtime-validated by AudioDemo with redirected line input, except the interactive any-key early stop, which still needs a human key press.
+Validation basis (2026-11-19): Math items are runtime-validated by CoreMathSmoke; Rendering items are runtime-validated by CoreTemplate; Audio items are runtime-validated by AudioDemo with redirected line input. The interactive any-key early stop was confirmed by a human key press on 2026-12-05.
 
 Math (JOT.Core.Math):
 - [x] Transform composes world matrices from position, rotation, and scale.
@@ -945,7 +955,7 @@ Audio (AudioDemo):
 - [x] WAV file (assets/sounds/Weapons/pdp1_fire.wav) loads and plays.
 - [x] Super Mario, Tetris, and Zelda: Song of Storms play from transcribed note tables.
 - [x] All audio is rendered by the engine (no Console.Beep) and plays positionally to the right of the listener.
-- [ ] Any key stops playback early (interactive only; redirected input has no key events).
+- [x] Any key stops playback early (interactive only; confirmed by a human key press on 2026-12-05; redirected input has no key events).
 - [x] Q quits the menu, the device disposes, and the application exits cleanly.
 
 Solution and docs:
@@ -1027,11 +1037,12 @@ objective needs.
   Completed: the default and sphere.obj and cow.glb one-pass runs all
   exit 0.
 - Step 12 (voxel editor): completion means blocks can be placed and
-  removed with keyboard and mouse, the world saves to text glTF 2.0
-  (`.gltf` plus `.bin`), the written file loads through Assimp, and a
-  save/load cycle restores the exact grid for further editing.
-  Completed: `VoxelEditor --self-test` passes all four checks, and the
-  windowed demo, interactive save and `--load` runs exit 0.
+  removed with keyboard and mouse, the world saves to a single text glTF
+  2.0 document (`.gltf` with an embedded buffer), the written file loads
+  through Assimp, and a save/load cycle restores the exact grid for
+  further editing. Completed: `VoxelEditor --self-test` passes all eleven
+  checks, and the windowed demo, incremental F5 save and `--load` runs
+  exit 0.
 
 Validation summary (2026-11-25): `dotnet build src/JOT.NET.slnx`
 succeeds with 0 errors (only the pre-existing package-source
@@ -1064,16 +1075,44 @@ his ground speed is 5 units per second. All six cameras exit 0 in box,
 dome and sky-off modes, and the full solution still builds with 0
 errors.
 
+Update (2026-12-06): VoxelEditor now renders textured blocks from
+`assets/textures/materials` through a shared 4x4 material atlas, and
+textured rendering is the default; `T` toggles between textured and
+flat-colored blocks. `P` opens an on-screen palette with real texture
+swatches, navigated with the wheel or arrow keys and applied by clicking
+a row (or Enter); the default entry is `None`, and the 1-6 material
+shortcuts are gone. The help starts hidden (`H` shows it). Saving (`F5`)
+writes the next increment of the current model name
+(`demo-check` -> `demo-check1` -> `demo-check2`) and skips names that
+already exist in the model folder (default `assets/models/voxel`,
+override with `--folder`). Saves are single-file text glTF 2.0
+documents: the buffer is embedded as a base64 data URI, so the folder
+holds only `.gltf` models and no sidecar `.bin`; the old
+`demo-check.bin` was deleted after its model was rewritten with an
+embedded buffer. Loading (`F9`) lists the `.gltf` files in that folder.
+Deleting (`F7`) opens a picker over the same list; Enter deletes the
+selected model and Esc cancels. `KeyCode` gains F7, which the Silk
+adapter maps by enum name.
+`--self-test` validates the atlas, per-material face UV mapping (all six
+faces sample the correct tile), naming increments, single-model delete,
+embedded-buffer export with no sidecar, exact reload and Assimp import
+(12 checks pass).
+Escape dismisses the texture palette, load picker or delete picker when
+one is open and closes the editor only when no panel is open. An
+interactive F9 -> Esc -> Esc run kept the editor alive after the first
+press and closed it after the second. An interactive F7 -> Enter run
+with two temporary models deleted only the selected file, preserved the
+other, and kept the editor running.
+
 # CORE TEMPLATE VALIDATION
 
 Status: COMPLETED (2026-11-23)
 
-Closure note: every automated success criterion below is validated and
-reproducible. The only item not evidenced by a scripted run is the
-AudioDemo interactive early stop ("any key stops playback"), which needs
-a human key press because redirected input has no key events. It stays
-listed as a manual follow-up and does not block closure; the same audio
-path is otherwise covered by the scripted AudioDemo runs.
+Closure note: every success criterion below is validated and
+reproducible. The AudioDemo interactive early stop ("any key stops
+playback") is not reachable from redirected input, but it was confirmed
+by a human key press on 2026-12-05, so no follow-up remains; the same
+audio path is otherwise covered by the scripted AudioDemo runs.
 
 The purpose of CoreTemplate is to prove the architecture end-to-end.
 

@@ -22,28 +22,47 @@ internal readonly record struct Int3(int X, int Y, int Z)
 }
 
 /// <summary>
-/// One selectable block material.
+/// One selectable block material: the texture folder under
+/// <c>assets/textures/materials</c>, the average color that becomes the
+/// glTF base color factor, and the display name. The first entry has no
+/// texture (plain shaded blocks).
 /// </summary>
 internal readonly record struct VoxelMaterial(
     byte Id,
     string Name,
-    Vector3 Color);
+    Vector3 Color,
+    string Texture);
 
 /// <summary>
 /// The block palette exposed by the editor. IDs are one-based because
-/// zero is reserved as "empty" in the saved grid.
+/// zero is reserved as "empty" in the saved grid. The palette order also
+/// fixes the material atlas tile order.
 /// </summary>
 internal static class VoxelMaterials
 {
     public static readonly VoxelMaterial[] All =
     [
-        new(1, "Grass", new Vector3(0.30f, 0.62f, 0.25f)),
-        new(2, "Dirt", new Vector3(0.45f, 0.30f, 0.18f)),
-        new(3, "Stone", new Vector3(0.52f, 0.52f, 0.55f)),
-        new(4, "Wood", new Vector3(0.55f, 0.36f, 0.18f)),
-        new(5, "Brick", new Vector3(0.65f, 0.28f, 0.22f)),
-        new(6, "Sand", new Vector3(0.82f, 0.74f, 0.45f)),
+        new(1, "None", new Vector3(0.78f, 0.80f, 0.83f), string.Empty),
+        new(2, "Asphalt", new Vector3(0.33f, 0.33f, 0.35f), "asphalt"),
+        new(3, "Greengrass", new Vector3(0.30f, 0.52f, 0.22f), "greengrass"),
+        new(4, "Hedge", new Vector3(0.22f, 0.42f, 0.20f), "hedge"),
+        new(5, "Metalcrate", new Vector3(0.55f, 0.55f, 0.52f), "metalcrate"),
+        new(6, "Oldgirder", new Vector3(0.42f, 0.27f, 0.20f), "oldgirder"),
+        new(7, "Pebbles", new Vector3(0.52f, 0.50f, 0.47f), "pebbles"),
+        new(8, "Redbrick", new Vector3(0.55f, 0.26f, 0.20f), "redbrick"),
+        new(9, "Rockandmortar", new Vector3(0.50f, 0.48f, 0.45f), "rockandmortar"),
+        new(10, "Rockwall", new Vector3(0.44f, 0.42f, 0.39f), "rockwall"),
+        new(11, "Rockydirt", new Vector3(0.40f, 0.32f, 0.24f), "rockydirt"),
+        new(12, "Roughcedar", new Vector3(0.50f, 0.34f, 0.20f), "roughcedar"),
+        new(13, "Rustymetal", new Vector3(0.50f, 0.31f, 0.21f), "rustymetal"),
+        new(14, "Sand", new Vector3(0.76f, 0.69f, 0.51f), "sand"),
+        new(15, "Stucco", new Vector3(0.72f, 0.70f, 0.65f), "stucco"),
     ];
+
+    /// <summary>
+    /// Gets the palette entry used when no texture is selected.
+    /// </summary>
+    public static VoxelMaterial None => All[0];
 
     public static int Count => All.Length;
 

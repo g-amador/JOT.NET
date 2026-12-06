@@ -19,6 +19,7 @@ JOT.NET/
 │   │   ├── kenney_space-kit/
 │   │   ├── kenney_watercraft-pack/
 │   │   └── obj/
+│   ├── screenshots/                # Demo and template captures used by README.md
 │   ├── sounds/                     # Game-ready PCM WAV library (categorized)
 │   │   ├── Collisions/
 │   │   ├── Effects/
@@ -82,6 +83,7 @@ JOT.NET/
     │       ├── VoxelGeometry.cs
     │       ├── VoxelGltfExporter.cs
     │       ├── VoxelGltfImporter.cs
+    │       ├── VoxelTextures.cs
     │       └── VoxelWorld.cs
     ├── docs/
     │   ├── incremental-fluids/
@@ -259,9 +261,16 @@ Validation and display conventions:
     with `--threads` to compare scaling — remains the validated
     fallback.
   - Voxel editor: a keyboard-and-mouse block construction demo that
-    exports text glTF 2.0 (`.gltf` plus `.bin`) demo-locally and
-    reloads the grid for further editing; Assimp validates the written
-    file, and the exact grid is restored by a demo-local reader.
+    renders textures from `assets/textures/materials` through a shared
+    atlas, offers an on-screen texture palette (`P`, default `None`), and
+    toggles textured/flat-colored rendering with `T` (textured by
+    default). It exports single-file text glTF 2.0 (a `.gltf` with its
+    buffer embedded as a data URI, no sidecar `.bin`) demo-locally and
+    reloads the grid for further editing. `F5` saves the next increment
+    of the current model name, `F7` opens a delete picker for the saved
+    models, `F9` loads a model from the folder, and the help starts
+    hidden until `H` is pressed. Assimp validates the written file, and
+    the exact grid is restored by a demo-local reader.
   - Demo polish: `JOT.Core.Rendering/Hud/BitmapHud` is the one
     code-generated HUD font/atlas/text/bar builder shared by
     CoreTemplate, RayCastDemo and VoxelEditor (1280x720 design space,

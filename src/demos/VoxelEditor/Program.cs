@@ -2,14 +2,23 @@
 //
 // The world is a sparse integer grid. Blocks are placed and removed
 // with the mouse while a flying first-person camera moves with the
-// keyboard; the wheel (or 1-6) selects the material. The demo writes
-// text glTF 2.0 (`.gltf` JSON plus a sidecar `.bin`), and the exact
+// keyboard. Blocks sample real textures from assets/textures/materials
+// through one shared atlas, and the on-screen palette (T) chooses which
+// texture the next block uses; the default is "None" (plain shading).
+// The demo writes a single text glTF 2.0 `.gltf` document with its
+// buffer embedded as a data URI to assets/models/voxel, and the exact
 // grid is stored in the standard glTF `extras` object so saving and
-// loading is lossless. The same written file is imported through the
-// existing Assimp glue to prove it is real glTF, not only editor data.
+// loading is lossless. The save folder therefore holds only `.gltf`
+// models, never sidecar `.bin` files. F5 saves the next increment of the
+// current model name (demo-check -> demo-check1 -> demo-check2) and F9
+// lists the models in that folder. The same written file is imported
+// through the existing Assimp glue to prove it is real glTF, not only
+// editor data.
 //
-// `--self-test` runs the export/load/Assimp round trip headlessly and
-// exits, so CI can validate the format without a window or mouse.
+// `--self-test` runs the texture atlas plus the export/load/Assimp round
+// trip headlessly and exits, so CI can validate the format without a
+// window or mouse. `--save <name>` and `--load <name>` exercise the
+// folder and naming rules headlessly.
 //
 // No engine layer is added for the editor: the grid, meshes, exporter
 // and reader are demo-local, and the only shared additions are the
@@ -28,8 +37,10 @@ using JOT.Infrastructure.Silk.Windowing;
 using System.Numerics;
 
 // The lit voxel program uses the engine's fixed interleaved layout:
-// position (3), color (3), normal (3), uv (2). The uv values are unused
-// because blocks are flat-colored.
+// position (3), color (3), normal (3), uv (2). Each block's uv values
+// address its palette tile in the shared material atlas, and the
+// fragment shader multiplies the texel by the block's vertex color;
+// T switches the texel off so the plain material color shows.
 
 const string VoxelVertexShaderSource = """
     #version 330 core
@@ -44,11 +55,13 @@ const string VoxelVertexShaderSource = """
 
     out vec3 vertexColor;
     out vec3 vertexNormal;
+    out vec2 vertexUv;
 
     void main()
     {
         vertexColor = color;
         vertexNormal = normal;
+        vertexUv = uv;
 
         gl_Position = uViewProjection * (uModel * vec4(position, 1.0));
     }
@@ -59,17 +72,24 @@ const string VoxelFragmentShaderSource = """
 
     in vec3 vertexColor;
     in vec3 vertexNormal;
+    in vec2 vertexUv;
 
     out vec4 fragmentColor;
 
+    uniform sampler2D uTexture;
     uniform vec3 uLightDirection;
     uniform float uAmbient;
+    uniform float uUseTexture;
 
     void main()
     {
         float diffuse = max(dot(normalize(vertexNormal), normalize(uLightDirection)), 0.0);
 
-        vec3 lit = vertexColor * (uAmbient + (1.0 - uAmbient) * diffuse);
+        vec4 texel = texture(uTexture, vertexUv);
+
+        vec3 albedo = vertexColor * mix(vec3(1.0), texel.rgb, uUseTexture);
+
+        vec3 lit = albedo * (uAmbient + (1.0 - uAmbient) * diffuse);
 
         fragmentColor = vec4(lit, 1.0);
     }
@@ -153,20 +173,65 @@ const string HudFragmentShaderSource = """
     }
     """;
 
-const string HudHelpText =
-    "CONTROLS\n"
-    + "H - HIDES THIS HELP\n"
+// The first line shows the texture the next block will use; the rest is
+// the fixed control list. The palette opens on screen with P.
+
+const string HudHelpBody =
+    "H - SHOW/HIDE HELP\n"
     + "TAB - CAPTURE MOUSE\n"
     + "WASD - MOVE\n"
-    + "SPACE/SHIFT - UP/DOWN\n"
-    + "WHEEL OR 1-6 - MATERIAL\n"
+    + "Q/E - UP/DOWN\n"
+    + "P - TEXTURE PALETTE\n"
+    + "T - TEXTURES/COLORS\n"
     + "LEFT CLICK - PLACE\n"
     + "RIGHT CLICK - REMOVE\n"
-    + "F5 - SAVE\n"
-    + "F9 - LOAD\n"
-    + "ESC - CLOSES";
+    + "F5 - SAVE NEXT\n"
+    + "F7 - DELETE MODEL\n"
+    + "F9 - LOAD MODEL\n"
+    + "ESC - CLOSE MENU/EDITOR";
+
+// The one-line reminder stays on screen while the full help is hidden.
 
 const string HudHiddenText = "H HELP";
+
+// The palette, load list and delete list share one modal overlay.
+
+const string PickerTitle = "SELECT TEXTURE";
+
+const string PickerFooter =
+    "UP/DOWN CHOOSE - ENTER APPLY - ESC CLOSE";
+
+const string LoadTitle = "LOAD MODEL";
+
+const string LoadEmptyText = "NO MODELS IN FOLDER";
+
+const string LoadFooter = "UP/DOWN CHOOSE - ENTER LOAD - ESC CLOSE";
+
+const string DeleteTitle = "DELETE MODEL";
+
+const string DeleteEmptyText = "NO MODELS TO DELETE";
+
+const string DeleteFooter =
+    "UP/DOWN CHOOSE - ENTER DELETE - ESC CANCEL";
+
+const int MaxVisibleLoadEntries = 14;
+
+const int MaxModelNameLength = 32;
+
+const string DefaultModelName = "model";
+
+// Layout constants of the shared BitmapHud design grid: glyph advance,
+// glyph height, and line advance, all in 1280x720 design pixels.
+
+const float HudGlyphAdvance =
+    BitmapHud.CellWidth * BitmapHud.BaseGlyphPixelScale;
+
+const float HudGlyphHeight =
+    BitmapHud.CellHeight * BitmapHud.BaseGlyphPixelScale;
+
+const float HudLineAdvance =
+    (BitmapHud.CellHeight + BitmapHud.LineGapPixels)
+    * BitmapHud.BaseGlyphPixelScale;
 
 const float MaxPitch = MathF.PI / 2.0f - 0.01f;
 
@@ -174,9 +239,15 @@ const float MoveSpeed = 8.0f;
 
 const int GridHalfSize = 16;
 
-var savePath = "voxel-world.gltf";
+string? folderOverride = null;
+
+string? explicitPath = null;
+
+var modelName = DefaultModelName;
 
 var loadOnStart = false;
+
+var saveOnStart = false;
 
 var selfTest = false;
 
@@ -188,17 +259,52 @@ for (var i = 0; i < args.Length; ++i)
 {
     switch (args[i])
     {
+        case "--folder":
+            if (i + 1 >= args.Length)
+            {
+                throw new ArgumentException("--folder requires a path.");
+            }
+
+            folderOverride = args[++i];
+            break;
+
+        case "--name":
+            if (i + 1 >= args.Length)
+            {
+                throw new ArgumentException("--name requires a model name.");
+            }
+
+            modelName = NormalizeModelName(args[++i]);
+            break;
+
         case "--file":
             if (i + 1 >= args.Length)
             {
                 throw new ArgumentException("--file requires a path.");
             }
 
-            savePath = args[++i];
+            explicitPath = args[++i];
             break;
 
         case "--load":
             loadOnStart = true;
+
+            if (i + 1 < args.Length
+                && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+            {
+                modelName = NormalizeModelName(args[++i]);
+            }
+
+            break;
+
+        case "--save":
+            if (i + 1 >= args.Length)
+            {
+                throw new ArgumentException("--save requires a model name.");
+            }
+
+            saveOnStart = true;
+            modelName = NormalizeModelName(args[++i]);
             break;
 
         case "--self-test":
@@ -230,6 +336,11 @@ for (var i = 0; i < args.Length; ++i)
     }
 }
 
+var modelFolder = ResolveModelFolder(folderOverride);
+
+var savePath = explicitPath
+    ?? Path.Combine(modelFolder, modelName + ".gltf");
+
 if (selfTest)
 {
     Environment.ExitCode = RunSelfTest();
@@ -259,10 +370,122 @@ if (selfTest)
             Path.GetTempPath(),
             $"jot-voxel-selftest-{Guid.NewGuid():N}.gltf");
 
-        var binaryPath = Path.ChangeExtension(path, ".bin");
-
         try
         {
+            var atlas = VoxelTextures.BuildAtlasPixels(
+                VoxelTextures.FindMaterialsFolder());
+
+            Check(
+                "VoxelEditor builds the material atlas from the shared textures",
+                atlas.Length
+                    == VoxelTextures.AtlasWidth * VoxelTextures.AtlasHeight * 4);
+
+            var texturedTexels = 0;
+
+            for (var offset = 0; offset < atlas.Length; offset += 4)
+            {
+                if (atlas[offset] != byte.MaxValue
+                    || atlas[offset + 1] != byte.MaxValue
+                    || atlas[offset + 2] != byte.MaxValue)
+                {
+                    ++texturedTexels;
+                }
+            }
+
+            Check(
+                "VoxelEditor atlas holds the decoded texture pixels",
+                texturedTexels > 0);
+
+            Check(
+                "VoxelEditor palette fits its atlas tiles",
+                VoxelMaterials.Count <= VoxelTextures.Columns * VoxelTextures.Rows);
+
+            // Every face UV must land inside its own material tile, not
+            // in tile 0. This catches an atlas-origin omission that
+            // silently paints non-first tiles white.
+
+            var faceUvMismatch = false;
+
+            foreach (var material in VoxelMaterials.All)
+            {
+                var (left, top, right, bottom) =
+                    VoxelTextures.GetTileRect(material.Id);
+
+                ReadOnlySpan<Vector2> corners =
+                [
+                    new(0.0f, 0.0f),
+                    new(1.0f, 0.0f),
+                    new(0.0f, 1.0f),
+                    new(1.0f, 1.0f),
+                    new(0.5f, 0.5f),
+                ];
+
+                foreach (var corner in corners)
+                {
+                    var uv = VoxelTextures.MapTileUv(
+                        material.Id,
+                        corner.X,
+                        corner.Y);
+
+                    if (uv.X < left
+                        || uv.X > right
+                        || uv.Y < top
+                        || uv.Y > bottom)
+                    {
+                        faceUvMismatch = true;
+                    }
+                }
+            }
+
+            Check(
+                "VoxelEditor maps every face UV inside its material tile",
+                !faceUvMismatch);
+
+            var namingFolder = Path.Combine(
+                Path.GetTempPath(),
+                $"jot-voxel-names-{Guid.NewGuid():N}");
+
+            Directory.CreateDirectory(namingFolder);
+
+            try
+            {
+                Check(
+                    "F5 saves demo-check as demo-check1",
+                    NextModelName("demo-check", namingFolder) == "demo-check1");
+
+                File.WriteAllText(
+                    Path.Combine(namingFolder, "demo-check1.gltf"),
+                    "{}");
+
+                Check(
+                    "F5 skips an existing demo-check1 and saves demo-check2",
+                    NextModelName("demo-check", namingFolder) == "demo-check2");
+
+                Check(
+                    "F5 advances an already numbered name",
+                    NextModelName("demo-check2", namingFolder) == "demo-check3");
+
+                File.WriteAllText(
+                    Path.Combine(namingFolder, "keep-me.gltf"),
+                    "{}");
+
+                File.WriteAllText(
+                    Path.Combine(namingFolder, "delete-me.gltf"),
+                    "{}");
+
+                DeleteModelFile(namingFolder, "delete-me");
+
+                Check(
+                    "F7 deletes only the selected model",
+                    !File.Exists(Path.Combine(namingFolder, "delete-me.gltf"))
+                        && File.Exists(
+                            Path.Combine(namingFolder, "keep-me.gltf")));
+            }
+            finally
+            {
+                Directory.Delete(namingFolder, true);
+            }
+
             VoxelGltfExporter.Export(path, world);
 
             var text = File.ReadAllText(path);
@@ -274,9 +497,11 @@ if (selfTest)
                     && text.Contains("\"extras\"", StringComparison.Ordinal));
 
             Check(
-                "VoxelEditor writes the sidecar .bin buffer",
-                File.Exists(binaryPath)
-                    && new FileInfo(binaryPath).Length > 0);
+                "VoxelEditor embeds the buffer in the .gltf (no sidecar .bin)",
+                text.Contains(
+                    "data:application/octet-stream;base64,",
+                    StringComparison.Ordinal)
+                    && !File.Exists(Path.ChangeExtension(path, ".bin")));
 
             var reloaded = VoxelGltfImporter.Load(path);
 
@@ -306,7 +531,6 @@ if (selfTest)
         finally
         {
             File.Delete(path);
-            File.Delete(binaryPath);
         }
 
         if (failures == 0)
@@ -325,6 +549,18 @@ if (selfTest)
 var world = loadOnStart
     ? VoxelGltfImporter.Load(savePath)
     : CreateStarterWorld();
+
+Console.WriteLine($"Model folder: '{Path.GetFullPath(modelFolder)}'.");
+
+if (saveOnStart)
+{
+    VoxelGltfExporter.Export(savePath, world);
+
+    Console.WriteLine(
+        $"Saved {world.Count} blocks to '{Path.GetFullPath(savePath)}'.");
+
+    return;
+}
 
 var camera = new PerspectiveCamera
 {
@@ -349,6 +585,20 @@ var frameCount = 0;
 
 var totalSeconds = 0.0;
 
+var currentModelName = modelName;
+
+var modelNames = new List<string>();
+
+var modelIndex = 0;
+
+var modelWindowStart = 0;
+
+var mode = EditorMode.Edit;
+
+var overlayFirstLineTop = 0.0f;
+
+var overlayPanelRight = 0.0f;
+
 SimpleRenderer? renderer = null;
 
 IShaderProgram? voxelShader = null;
@@ -367,6 +617,10 @@ IShaderProgram? hudShader = null;
 
 ITexture2D? hudAtlasTexture = null;
 
+ITexture2D? materialAtlasTexture = null;
+
+IReadOnlyDictionary<char, int>? hudCells = null;
+
 IVertexBuffer? hudBarBuffer = null;
 
 IVertexBuffer? hudTextBuffer = null;
@@ -375,17 +629,26 @@ IVertexBuffer? hudHintBarBuffer = null;
 
 IVertexBuffer? hudHintTextBuffer = null;
 
-var showHud = true;
+IVertexBuffer? overlayBackdropBuffer = null;
+
+IVertexBuffer? overlayTextBuffer = null;
+
+IVertexBuffer? swatchBuffer = null;
+
+var showHud = false;
+
+var useBlockTextures = true;
 
 var window = new SilkWindow(
-    "JOT.NET Voxel Editor — TAB mouse look, F5 save, F9 load",
+    "JOT.NET Voxel Editor - TAB look, P palette, T texture toggle, F5 save, F7 delete, F9 load",
     1280,
     720);
 
-// Controls are drawn on screen by the shared HUD; H toggles the full
-// help and leaves a one-line reminder visible.
+// Controls are drawn on screen by the shared HUD; H shows the full
+// help and leaves a one-line reminder visible while it is hidden.
 
-Console.WriteLine("Controls are on screen; press H to hide or show the help.");
+Console.WriteLine(
+    "Controls are hidden by default; press H to show the on-screen help.");
 
 window.Run((currentWindow, deltaTime) =>
 {
@@ -405,7 +668,7 @@ window.Run((currentWindow, deltaTime) =>
             HudVertexShaderSource,
             HudFragmentShaderSource);
 
-        var hudCells = BitmapHud.CreateCells();
+        hudCells = BitmapHud.CreateCells();
 
         var hudAtlasPixels = BitmapHud.BuildAtlasPixels(
             hudCells,
@@ -417,22 +680,14 @@ window.Run((currentWindow, deltaTime) =>
             hudAtlasHeight,
             hudAtlasPixels);
 
-        hudBarBuffer = renderer.CreateVertexBuffer(
-            new Mesh(
-                "hud bar",
-                BitmapHud.BuildBarVertices(
-                    HudHelpText,
-                    BitmapHud.DesignWidth,
-                    BitmapHud.DesignHeight)));
+        // One atlas holds every material texture, so the whole voxel mesh
+        // draws in a single call with one bind.
 
-        hudTextBuffer = renderer.CreateVertexBuffer(
-            new Mesh(
-                "hud text",
-                BitmapHud.BuildTextVertices(
-                    HudHelpText,
-                    hudCells,
-                    BitmapHud.DesignWidth,
-                    BitmapHud.DesignHeight)));
+        materialAtlasTexture = renderer.CreateTexture(
+            VoxelTextures.AtlasWidth,
+            VoxelTextures.AtlasHeight,
+            VoxelTextures.BuildAtlasPixels(
+                VoxelTextures.FindMaterialsFolder()));
 
         hudHintBarBuffer = renderer.CreateVertexBuffer(
             new Mesh(
@@ -460,6 +715,10 @@ window.Run((currentWindow, deltaTime) =>
         crosshairBuffer = renderer.CreateVertexBuffer(
             new Mesh("Crosshair", CreateCrosshairVertices()));
 
+        RefreshHelp();
+
+        BuildSwatchBuffer();
+
         renderer.SetViewport(
             currentWindow.Width,
             currentWindow.Height);
@@ -478,188 +737,346 @@ window.Run((currentWindow, deltaTime) =>
 
     var mouse = currentWindow.Input.Mouse;
 
+    var hudScale = BitmapHud.Scale(
+        currentWindow.Width,
+        currentWindow.Height);
+
     totalSeconds += deltaTime;
 
-    // Capture toggle: Tab always works; a click on an uncaptured window
-    // also captures so mouse look does not require finding the key
-    // first. Captured motion is applied as a relative look delta.
+    (Int3 Cell, Int3 Normal)? target = null;
 
-    if (keyboard.WasKeyPressed(KeyCode.Tab))
+    var closeRequested = false;
+
+    if (mode == EditorMode.Edit)
     {
-        mouse.IsCursorCaptured = !mouse.IsCursorCaptured;
+        // Capture toggle: Tab always works; a click on an uncaptured
+        // window also captures so mouse look does not require finding
+        // the key first. Captured motion is a relative look delta.
 
-        lastMousePosition = mouse.Position;
-
-        Console.WriteLine(
-            mouse.IsCursorCaptured
-                ? "Mouse captured; press TAB to release."
-                : "Mouse released.");
-    }
-
-    if (mouse.IsCursorCaptured)
-    {
-        var mouseDelta = mouse.Position - lastMousePosition;
-
-        yaw -= mouseDelta.X * MouseSensitivity;
-
-        pitch = Math.Clamp(
-            pitch - mouseDelta.Y * MouseSensitivity,
-            -MaxPitch,
-            MaxPitch);
-    }
-
-    lastMousePosition = mouse.Position;
-
-    // Material selection: one wheel notch or one number key per change.
-    // WheelDelta is accumulated and cleared by the input context.
-
-    if (mouse.WheelDelta.Y != 0.0f)
-    {
-        SelectMaterial(
-            selectedMaterialIndex + (mouse.WheelDelta.Y > 0.0f ? 1 : -1));
-    }
-
-    for (var number = 0; number < VoxelMaterials.Count; ++number)
-    {
-        if (keyboard.WasKeyPressed(
-                (KeyCode)((int)KeyCode.Number1 + number)))
+        if (keyboard.WasKeyPressed(KeyCode.Tab))
         {
-            SelectMaterial(number);
-        }
-    }
-
-    camera.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(
-        yaw,
-        pitch,
-        0.0f);
-
-    // Flying movement: horizontal WASD relative to the view direction,
-    // vertical SPACE/SHIFT.
-
-    var forward = camera.Transform.Forward;
-
-    forward.Y = 0.0f;
-
-    if (forward.LengthSquared() > 0.000001f)
-    {
-        forward = Vector3.Normalize(forward);
-    }
-
-    var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitY));
-
-    var movement = Vector3.Zero;
-
-    if (keyboard.IsKeyPressed(KeyCode.W))
-    {
-        movement += forward;
-    }
-
-    if (keyboard.IsKeyPressed(KeyCode.S))
-    {
-        movement -= forward;
-    }
-
-    if (keyboard.IsKeyPressed(KeyCode.D))
-    {
-        movement += right;
-    }
-
-    if (keyboard.IsKeyPressed(KeyCode.A))
-    {
-        movement -= right;
-    }
-
-    if (keyboard.IsKeyPressed(KeyCode.Space))
-    {
-        movement += Vector3.UnitY;
-    }
-
-    if (keyboard.IsKeyPressed(KeyCode.ShiftLeft))
-    {
-        movement -= Vector3.UnitY;
-    }
-
-    if (movement.LengthSquared() > 0.000001f)
-    {
-        camera.Transform.Position += Vector3.Normalize(movement)
-            * MoveSpeed
-            * (float)deltaTime;
-    }
-
-    // Center-screen pick against the sparse grid. The hit cell and the
-    // entered face normal decide which cell is placed or removed.
-
-    var ray = new Ray(
-        camera.Transform.Position,
-        camera.Transform.Forward);
-
-    var target = PickBlock(world, ray);
-
-    if (mouse.WasButtonPressed(MouseButton.Left))
-    {
-        if (!mouse.IsCursorCaptured)
-        {
-            mouse.IsCursorCaptured = true;
+            mouse.IsCursorCaptured = !mouse.IsCursorCaptured;
 
             lastMousePosition = mouse.Position;
 
-            Console.WriteLine("Mouse captured; press TAB to release.");
+            Console.WriteLine(
+                mouse.IsCursorCaptured
+                    ? "Mouse captured; press TAB to release."
+                    : "Mouse released.");
         }
-        else if (target is { } hit)
+
+        if (mouse.IsCursorCaptured)
         {
-            var placement = hit.Cell + hit.Normal;
+            var mouseDelta = mouse.Position - lastMousePosition;
 
-            var material = VoxelMaterials.Get(
-                (byte)(selectedMaterialIndex + 1));
+            yaw -= mouseDelta.X * MouseSensitivity;
 
-            if (world.Set(placement, material.Id))
-            {
-                worldDirty = true;
-
-                Console.WriteLine(
-                    $"Placed {material.Name} at {placement}.");
-            }
-            else
-            {
-                Console.WriteLine($"Cell {placement} is already occupied.");
-            }
+            pitch = Math.Clamp(
+                pitch - mouseDelta.Y * MouseSensitivity,
+                -MaxPitch,
+                MaxPitch);
         }
-    }
 
-    if (mouse.IsCursorCaptured
-        && mouse.WasButtonPressed(MouseButton.Right)
-        && target is { } removal)
-    {
-        if (world.Remove(removal.Cell))
+        lastMousePosition = mouse.Position;
+
+        // The palette is a modal screen opened with P. T toggles between
+        // textured and flat-colored blocks, F5 saves the next increment
+        // of the current model name, and F9 lists the models in the save
+        // folder.
+
+        if (keyboard.WasKeyPressed(KeyCode.P))
         {
-            worldDirty = true;
+            ReleaseMouse(mouse);
 
-            Console.WriteLine($"Removed {removal.Cell}.");
+            OpenTexturePicker();
+        }
+        else if (keyboard.WasKeyPressed(KeyCode.T))
+        {
+            useBlockTextures = !useBlockTextures;
+
+            RefreshHelp();
+
+            Console.WriteLine(
+                useBlockTextures
+                    ? "Block display: textures."
+                    : "Block display: colors.");
+        }
+        else if (keyboard.WasKeyPressed(KeyCode.F5))
+        {
+            SaveNextModel();
+        }
+        else if (keyboard.WasKeyPressed(KeyCode.F7))
+        {
+            ReleaseMouse(mouse);
+
+            OpenDeletePrompt();
+        }
+        else if (keyboard.WasKeyPressed(KeyCode.F9))
+        {
+            ReleaseMouse(mouse);
+
+            OpenLoadPrompt();
+        }
+
+        if (mode == EditorMode.Edit)
+        {
+            camera.Transform.Rotation = Quaternion.CreateFromYawPitchRoll(
+                yaw,
+                pitch,
+                0.0f);
+
+            // Flying movement: horizontal WASD relative to the view
+            // direction, vertical SPACE/SHIFT.
+
+            var forward = camera.Transform.Forward;
+
+            forward.Y = 0.0f;
+
+            if (forward.LengthSquared() > 0.000001f)
+            {
+                forward = Vector3.Normalize(forward);
+            }
+
+            var right = Vector3.Normalize(
+                Vector3.Cross(forward, Vector3.UnitY));
+
+            var movement = Vector3.Zero;
+
+            if (keyboard.IsKeyPressed(KeyCode.W))
+            {
+                movement += forward;
+            }
+
+            if (keyboard.IsKeyPressed(KeyCode.S))
+            {
+                movement -= forward;
+            }
+
+            if (keyboard.IsKeyPressed(KeyCode.D))
+            {
+                movement += right;
+            }
+
+            if (keyboard.IsKeyPressed(KeyCode.A))
+            {
+                movement -= right;
+            }
+
+            if (keyboard.IsKeyPressed(KeyCode.Q))
+            {
+                movement += Vector3.UnitY;
+            }
+
+            if (keyboard.IsKeyPressed(KeyCode.E))
+            {
+                movement -= Vector3.UnitY;
+            }
+
+            if (movement.LengthSquared() > 0.000001f)
+            {
+                camera.Transform.Position += Vector3.Normalize(movement)
+                    * MoveSpeed
+                    * (float)deltaTime;
+            }
+
+            // Center-screen pick against the sparse grid. The hit cell
+            // and the entered face normal decide which cell is placed or
+            // removed.
+
+            var ray = new Ray(
+                camera.Transform.Position,
+                camera.Transform.Forward);
+
+            target = PickBlock(world, ray);
+
+            if (mouse.WasButtonPressed(MouseButton.Left))
+            {
+                if (!mouse.IsCursorCaptured)
+                {
+                    mouse.IsCursorCaptured = true;
+
+                    lastMousePosition = mouse.Position;
+
+                    Console.WriteLine(
+                        "Mouse captured; press TAB to release.");
+                }
+                else if (target is { } hit)
+                {
+                    var placement = hit.Cell + hit.Normal;
+
+                    var material = VoxelMaterials.All[
+                        selectedMaterialIndex];
+
+                    if (world.Set(placement, material.Id))
+                    {
+                        worldDirty = true;
+
+                        Console.WriteLine(
+                            $"Placed {material.Name} at {placement}.");
+                    }
+                    else
+                    {
+                        Console.WriteLine(
+                            $"Cell {placement} is already occupied.");
+                    }
+                }
+            }
+
+            if (mouse.IsCursorCaptured
+                && mouse.WasButtonPressed(MouseButton.Right)
+                && target is { } removal)
+            {
+                if (world.Remove(removal.Cell))
+                {
+                    worldDirty = true;
+
+                    Console.WriteLine($"Removed {removal.Cell}.");
+                }
+            }
+
+            if (keyboard.WasKeyPressed(KeyCode.Escape))
+            {
+                // No submenu is open, so Escape closes the editor. While
+                // the palette or load picker is open, its own branch
+                // handles Escape and only dismisses that panel.
+
+                closeRequested = true;
+            }
         }
     }
-
-    // Save and load use the same text glTF path. F5 writes the grid
-    // plus geometry; F9 replaces the world from `extras.jotVoxels`.
-
-    if (keyboard.WasKeyPressed(KeyCode.F5))
+    else if (mode == EditorMode.TexturePicker)
     {
-        VoxelGltfExporter.Export(savePath, world);
+        // The palette moves with the wheel or the arrow keys, and a
+        // click on a swatch row applies that texture immediately.
 
-        Console.WriteLine(
-            $"Saved {world.Count} blocks to '{Path.GetFullPath(savePath)}'.");
+        if (mouse.WheelDelta.Y != 0.0f)
+        {
+            SetSelectedMaterial(
+                selectedMaterialIndex
+                + (mouse.WheelDelta.Y > 0.0f ? 1 : -1));
+        }
+
+        if (keyboard.WasKeyPressed(KeyCode.Up))
+        {
+            SetSelectedMaterial(selectedMaterialIndex - 1);
+        }
+
+        if (keyboard.WasKeyPressed(KeyCode.Down))
+        {
+            SetSelectedMaterial(selectedMaterialIndex + 1);
+        }
+
+        if (mouse.WasButtonPressed(MouseButton.Left))
+        {
+            var row = PickOverlayRow(
+                mouse,
+                hudScale,
+                VoxelMaterials.Count);
+
+            if (row >= 0)
+            {
+                SetSelectedMaterial(row);
+
+                mode = EditorMode.Edit;
+            }
+        }
+
+        if (mode == EditorMode.TexturePicker
+            && (keyboard.WasKeyPressed(KeyCode.Enter)
+                || keyboard.WasKeyPressed(KeyCode.P)
+                || keyboard.WasKeyPressed(KeyCode.Escape)))
+        {
+            mode = EditorMode.Edit;
+        }
     }
-
-    if (keyboard.WasKeyPressed(KeyCode.F9))
+    else if (mode is EditorMode.LoadPicker or EditorMode.DeletePicker)
     {
-        var loaded = VoxelGltfImporter.Load(savePath);
+        var pickerMode = mode;
 
-        world = loaded;
+        var deleting = pickerMode == EditorMode.DeletePicker;
 
-        worldDirty = true;
+        var visible = Math.Min(modelNames.Count, MaxVisibleLoadEntries);
 
-        Console.WriteLine(
-            $"Loaded {world.Count} blocks from "
-            + $"'{Path.GetFullPath(savePath)}'.");
+        var changed = false;
+
+        if (modelNames.Count == 0)
+        {
+            if (keyboard.WasKeyPressed(KeyCode.Escape))
+            {
+                mode = EditorMode.Edit;
+            }
+        }
+        else
+        {
+            if (keyboard.WasKeyPressed(KeyCode.Up))
+            {
+                modelIndex = (modelIndex - 1 + modelNames.Count)
+                    % modelNames.Count;
+
+                changed = true;
+            }
+
+            if (keyboard.WasKeyPressed(KeyCode.Down))
+            {
+                modelIndex = (modelIndex + 1) % modelNames.Count;
+
+                changed = true;
+            }
+
+            if (mouse.WheelDelta.Y != 0.0f)
+            {
+                modelIndex = (modelIndex
+                    + (mouse.WheelDelta.Y > 0.0f ? -1 : 1)
+                    + modelNames.Count)
+                    % modelNames.Count;
+
+                changed = true;
+            }
+
+            if (changed)
+            {
+                ShowOverlay(
+                    BuildModelPromptText(pickerMode),
+                    ModelHighlightLine());
+            }
+
+            if (mouse.WasButtonPressed(MouseButton.Left))
+            {
+                var row = PickOverlayRow(mouse, hudScale, visible);
+
+                if (row >= 0)
+                {
+                    modelIndex = modelWindowStart + row;
+
+                    if (deleting)
+                    {
+                        CommitDelete();
+                    }
+                    else
+                    {
+                        CommitLoad();
+                    }
+                }
+            }
+
+            if (mode == pickerMode
+                && keyboard.WasKeyPressed(KeyCode.Enter))
+            {
+                if (deleting)
+                {
+                    CommitDelete();
+                }
+                else
+                {
+                    CommitLoad();
+                }
+            }
+            else if (mode == pickerMode
+                && keyboard.WasKeyPressed(KeyCode.Escape))
+            {
+                mode = EditorMode.Edit;
+            }
+        }
     }
 
     // Rebuild the visible-face mesh only when the grid changed.
@@ -718,11 +1135,17 @@ window.Run((currentWindow, deltaTime) =>
             "uAmbient",
             0.42f);
 
+        voxelShader.SetUniform(
+            "uUseTexture",
+            useBlockTextures ? 1.0f : 0.0f);
+
         renderer.DrawTriangles(
             voxelBuffer,
             voxelShader,
             "uViewProjection",
-            viewProjection);
+            viewProjection,
+            materialAtlasTexture!,
+            "uTexture");
     }
 
     // Target outline: the unit-cube edges translated to the hit cell
@@ -756,12 +1179,8 @@ window.Run((currentWindow, deltaTime) =>
         Matrix4x4.Identity);
 
     // HUD: on-screen controls, drawn last in clip space with blending
-    // and depth testing suspended. H toggles the full help; while
-    // hidden the "H HELP" reminder stays visible.
-
-    var hudScale = BitmapHud.Scale(
-        currentWindow.Width,
-        currentWindow.Height);
+    // and depth testing suspended. While a palette or prompt is open it
+    // replaces the help screen.
 
     var hudScaleX = BitmapHud.DesignWidth * hudScale / currentWindow.Width;
 
@@ -778,21 +1197,56 @@ window.Run((currentWindow, deltaTime) =>
 
     renderer.SetBlending(true);
 
-    renderer.DrawTriangles(
-        showHud ? hudBarBuffer! : hudHintBarBuffer!,
-        hudShader!,
-        "uViewProjection",
-        hudTransform,
-        hudAtlasTexture!,
-        "uTexture");
+    if (mode == EditorMode.Edit)
+    {
+        renderer.DrawTriangles(
+            showHud ? hudBarBuffer! : hudHintBarBuffer!,
+            hudShader!,
+            "uViewProjection",
+            hudTransform,
+            hudAtlasTexture!,
+            "uTexture");
 
-    renderer.DrawTriangles(
-        showHud ? hudTextBuffer! : hudHintTextBuffer!,
-        hudShader!,
-        "uViewProjection",
-        hudTransform,
-        hudAtlasTexture!,
-        "uTexture");
+        renderer.DrawTriangles(
+            showHud ? hudTextBuffer! : hudHintTextBuffer!,
+            hudShader!,
+            "uViewProjection",
+            hudTransform,
+            hudAtlasTexture!,
+            "uTexture");
+    }
+    else
+    {
+        // Dim the scene, then the panel and row highlight, then the
+        // texture swatches, then the text.
+
+        renderer.DrawTriangles(
+            overlayBackdropBuffer!,
+            hudShader!,
+            "uViewProjection",
+            hudTransform,
+            hudAtlasTexture!,
+            "uTexture");
+
+        if (mode == EditorMode.TexturePicker)
+        {
+            renderer.DrawTriangles(
+                swatchBuffer!,
+                hudShader!,
+                "uViewProjection",
+                hudTransform,
+                materialAtlasTexture!,
+                "uTexture");
+        }
+
+        renderer.DrawTriangles(
+            overlayTextBuffer!,
+            hudShader!,
+            "uViewProjection",
+            hudTransform,
+            hudAtlasTexture!,
+            "uTexture");
+    }
 
     renderer.SetBlending(false);
 
@@ -800,7 +1254,7 @@ window.Run((currentWindow, deltaTime) =>
 
     ++frameCount;
 
-    if (keyboard.WasKeyPressed(KeyCode.Escape)
+    if (closeRequested
         || (frameLimit is int limit && frameCount >= limit)
         || (secondsLimit is double seconds && totalSeconds >= seconds))
     {
@@ -817,22 +1271,424 @@ window.Run((currentWindow, deltaTime) =>
     }
 });
 
-// Default palette index selected by the wheel or number keys.
+// The help screen starts with the texture the next block will use, so
+// the current palette choice is always visible.
 
-void SelectMaterial(int index)
+void RefreshHelp()
+{
+    var text =
+        "TEXTURE: "
+        + ToHudText(VoxelMaterials.All[selectedMaterialIndex].Name)
+        + "\n"
+        + HudHelpBody;
+
+    hudBarBuffer?.Dispose();
+
+    hudTextBuffer?.Dispose();
+
+    hudBarBuffer = renderer!.CreateVertexBuffer(
+        new Mesh(
+            "hud bar",
+            BitmapHud.BuildBarVertices(
+                text,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight)));
+
+    hudTextBuffer = renderer.CreateVertexBuffer(
+        new Mesh(
+            "hud text",
+            BitmapHud.BuildTextVertices(
+                text,
+                hudCells!,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight)));
+}
+
+// Palette selection lives on screen instead of on the number keys.
+
+void SetSelectedMaterial(int index)
 {
     var count = VoxelMaterials.Count;
 
     selectedMaterialIndex = ((index % count) + count) % count;
 
-    var material = VoxelMaterials.All[selectedMaterialIndex];
+    Console.WriteLine(
+        $"Texture: {VoxelMaterials.All[selectedMaterialIndex].Name}.");
 
-    Console.WriteLine($"Material: {material.Name}.");
+    RefreshHelp();
+
+    if (mode == EditorMode.TexturePicker)
+    {
+        OpenTexturePicker();
+    }
 }
 
-// The starter layout gives the editor a ground plane and a few
-// materials to look at; every block is ordinary grid data and can be
-// removed again.
+void OpenTexturePicker()
+{
+    mode = EditorMode.TexturePicker;
+
+    var lines = new List<string> { PickerTitle };
+
+    for (var index = 0; index < VoxelMaterials.Count; ++index)
+    {
+        var material = VoxelMaterials.All[index];
+
+        var number = index < 10 ? "0" + index : index.ToString();
+
+        lines.Add(
+            (index == selectedMaterialIndex ? "| " : "  ")
+            + number
+            + " "
+            + ToHudText(material.Name));
+    }
+
+    lines.Add(PickerFooter);
+
+    ShowOverlay(
+        string.Join('\n', lines),
+        1 + selectedMaterialIndex);
+}
+
+void RefreshModelNames()
+{
+    modelNames = Directory.Exists(modelFolder)
+        ? Directory.EnumerateFiles(modelFolder, "*.gltf")
+            .Select(Path.GetFileNameWithoutExtension)
+            .Where(name => !string.IsNullOrEmpty(name))
+            .Select(name => name!)
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToList()
+        : [];
+}
+
+void OpenLoadPrompt()
+{
+    mode = EditorMode.LoadPicker;
+
+    RefreshModelNames();
+
+    modelIndex = 0;
+
+    ShowOverlay(
+        BuildModelPromptText(mode),
+        modelNames.Count == 0 ? -1 : ModelHighlightLine());
+}
+
+void OpenDeletePrompt()
+{
+    mode = EditorMode.DeletePicker;
+
+    RefreshModelNames();
+
+    modelIndex = 0;
+
+    ShowOverlay(
+        BuildModelPromptText(mode),
+        modelNames.Count == 0 ? -1 : ModelHighlightLine());
+}
+
+// Bakes the dim backdrop, the panel bar, an optional row highlight and
+// the text into HUD clip-space quads. Every panel shares this layout,
+// which is why the swatch column and the click test agree.
+
+void ShowOverlay(string text, int highlightLine)
+{
+    var lines = text.Split('\n');
+
+    var longestLine = 0;
+
+    foreach (var line in lines)
+    {
+        longestLine = Math.Max(longestLine, line.Length);
+    }
+
+    var firstLineTop = BitmapHud.DesignHeight
+        - 36.0f
+        - (lines.Length - 1) * HudLineAdvance;
+
+    var panelLeft = 6.0f;
+
+    var panelRight = 12.0f + longestLine * HudGlyphAdvance + 12.0f;
+
+    var panelTop = firstLineTop - 4.0f;
+
+    var panelBottom = firstLineTop
+        + (lines.Length - 1) * HudLineAdvance
+        + HudGlyphHeight
+        + 4.0f;
+
+    overlayFirstLineTop = firstLineTop;
+
+    overlayPanelRight = panelRight;
+
+    var vertices = new List<float>();
+
+    AppendHudQuad(
+        vertices,
+        0,
+        0,
+        BitmapHud.DesignWidth,
+        BitmapHud.DesignHeight,
+        BitmapHud.BarU,
+        BitmapHud.BarV,
+        BitmapHud.BarU,
+        BitmapHud.BarV);
+
+    AppendHudQuad(
+        vertices,
+        panelLeft,
+        panelTop,
+        panelRight,
+        panelBottom,
+        BitmapHud.BarU,
+        BitmapHud.BarV,
+        BitmapHud.BarU,
+        BitmapHud.BarV);
+
+    if (highlightLine >= 0 && highlightLine < lines.Length)
+    {
+        var top = firstLineTop + highlightLine * HudLineAdvance - 3.0f;
+
+        AppendHudQuad(
+            vertices,
+            panelLeft,
+            top,
+            panelRight,
+            top + HudGlyphHeight + 6.0f,
+            BitmapHud.BarU,
+            BitmapHud.BarV,
+            BitmapHud.BarU,
+            BitmapHud.BarV);
+    }
+
+    overlayBackdropBuffer?.Dispose();
+
+    overlayTextBuffer?.Dispose();
+
+    overlayBackdropBuffer = renderer!.CreateVertexBuffer(
+        new Mesh("overlay backdrop", vertices.ToArray()));
+
+    overlayTextBuffer = renderer.CreateVertexBuffer(
+        new Mesh(
+            "overlay text",
+            BitmapHud.BuildTextVertices(
+                text,
+                hudCells!,
+                BitmapHud.DesignWidth,
+                BitmapHud.DesignHeight)));
+}
+
+// One swatch per palette row, aligned with the material list lines.
+
+void BuildSwatchBuffer()
+{
+    var longestItem = 0;
+
+    foreach (var material in VoxelMaterials.All)
+    {
+        longestItem = Math.Max(longestItem, 4 + material.Name.Length);
+    }
+
+    var swatchLeft = 12.0f
+        + longestItem * HudGlyphAdvance
+        + 12.0f;
+
+    var lineCount = 2 + VoxelMaterials.Count;
+
+    var firstLineTop = BitmapHud.DesignHeight
+        - 36.0f
+        - (lineCount - 1) * HudLineAdvance;
+
+    var vertices = new List<float>();
+
+    for (var index = 0; index < VoxelMaterials.Count; ++index)
+    {
+        var material = VoxelMaterials.All[index];
+
+        var top = firstLineTop
+            + (1 + index) * HudLineAdvance
+            + 0.5f;
+
+        var tile = VoxelTextures.GetTileRect(material.Id);
+
+        AppendHudQuad(
+            vertices,
+            swatchLeft,
+            top,
+            swatchLeft + 26.0f,
+            top + 26.0f,
+            tile.U0,
+            tile.V0,
+            tile.U1,
+            tile.V1);
+    }
+
+    swatchBuffer?.Dispose();
+
+    swatchBuffer = renderer!.CreateVertexBuffer(
+        new Mesh("texture swatches", vertices.ToArray()));
+}
+
+string BuildModelPromptText(EditorMode pickerMode)
+{
+    var deleting = pickerMode == EditorMode.DeletePicker;
+
+    var title = deleting ? DeleteTitle : LoadTitle;
+
+    var emptyText = deleting ? DeleteEmptyText : LoadEmptyText;
+
+    var footer = deleting ? DeleteFooter : LoadFooter;
+
+    var lines = new List<string> { title };
+
+    if (modelNames.Count == 0)
+    {
+        lines.Add(emptyText);
+        lines.Add("ESC - CLOSE");
+
+        return string.Join('\n', lines);
+    }
+
+    var visible = Math.Min(modelNames.Count, MaxVisibleLoadEntries);
+
+    modelWindowStart = Math.Clamp(
+        modelIndex - visible / 2,
+        0,
+        modelNames.Count - visible);
+
+    for (var offset = 0; offset < visible; ++offset)
+    {
+        var index = modelWindowStart + offset;
+
+        lines.Add(
+            (index == modelIndex ? "| " : "  ")
+            + ToHudText(modelNames[index]));
+    }
+
+    lines.Add(footer);
+
+    return string.Join('\n', lines);
+}
+
+int ModelHighlightLine()
+{
+    var visible = Math.Min(modelNames.Count, MaxVisibleLoadEntries);
+
+    return 1 + (modelIndex - modelWindowStart);
+}
+
+void SaveNextModel()
+{
+    var name = NextModelName(currentModelName, modelFolder);
+
+    var path = Path.Combine(modelFolder, name + ".gltf");
+
+    VoxelGltfExporter.Export(path, world);
+
+    currentModelName = name;
+
+    Console.WriteLine(
+        $"Saved {world.Count} blocks to '{Path.GetFullPath(path)}'.");
+}
+
+void CommitLoad()
+{
+    if (modelNames.Count == 0)
+    {
+        return;
+    }
+
+    modelIndex = Math.Clamp(modelIndex, 0, modelNames.Count - 1);
+
+    var name = modelNames[modelIndex];
+
+    var path = Path.Combine(modelFolder, name + ".gltf");
+
+    world = VoxelGltfImporter.Load(path);
+
+    worldDirty = true;
+
+    currentModelName = name;
+
+    mode = EditorMode.Edit;
+
+    Console.WriteLine(
+        $"Loaded {world.Count} blocks from '{Path.GetFullPath(path)}'.");
+}
+
+void CommitDelete()
+{
+    if (modelNames.Count == 0)
+    {
+        return;
+    }
+
+    modelIndex = Math.Clamp(modelIndex, 0, modelNames.Count - 1);
+
+    var name = modelNames[modelIndex];
+
+    var path = Path.Combine(modelFolder, name + ".gltf");
+
+    DeleteModelFile(modelFolder, name);
+
+    mode = EditorMode.Edit;
+
+    Console.WriteLine(
+        $"Deleted model '{Path.GetFullPath(path)}'.");
+}
+
+// Modal screens use the visible cursor, so opening one releases the
+// captured mouse first.
+
+void ReleaseMouse(IMouse input)
+{
+    if (!input.IsCursorCaptured)
+    {
+        return;
+    }
+
+    input.IsCursorCaptured = false;
+
+    Console.WriteLine("Mouse released.");
+}
+
+// Maps a click in design space onto one overlay row (0 is the first
+// item line, below the title).
+
+int PickOverlayRow(IMouse input, float hudScale, int rowCount)
+{
+    if (hudScale <= 0.0f)
+    {
+        return -1;
+    }
+
+    var designX = input.Position.X / hudScale;
+
+    var designY = input.Position.Y / hudScale;
+
+    if (designX < 0.0f || designX > overlayPanelRight)
+    {
+        return -1;
+    }
+
+    for (var row = 0; row < rowCount; ++row)
+    {
+        var top = overlayFirstLineTop
+            + (row + 1) * HudLineAdvance
+            - 4.0f;
+
+        if (designY >= top && designY < top + HudLineAdvance)
+        {
+            return row;
+        }
+    }
+
+    return -1;
+}
+
+// The starter layout gives the editor a ground plane and a few textures
+// to look at; every block is ordinary grid data and can be removed
+// again.
 
 static VoxelWorld CreateStarterWorld()
 {
@@ -842,13 +1698,13 @@ static VoxelWorld CreateStarterWorld()
     {
         for (var z = -5; z <= 5; ++z)
         {
-            world.Set(new Int3(x, 0, z), 1);
+            world.Set(new Int3(x, 0, z), 3);
         }
     }
 
     for (var y = 1; y <= 3; ++y)
     {
-        world.Set(new Int3(-4, y, -4), 5);
+        world.Set(new Int3(-4, y, -4), 13);
     }
 
     for (var x = 3; x <= 4; ++x)
@@ -857,12 +1713,12 @@ static VoxelWorld CreateStarterWorld()
         {
             for (var z = 3; z <= 4; ++z)
             {
-                world.Set(new Int3(x, y, z), 3);
+                world.Set(new Int3(x, y, z), 5);
             }
         }
     }
 
-    world.Set(new Int3(0, 1, 0), 4);
+    world.Set(new Int3(0, 1, 0), 14);
 
     return world;
 }
@@ -1103,4 +1959,192 @@ static void AddLineVertex(
 
     vertices.Add(0.0f);
     vertices.Add(0.0f);
+}
+
+// One solid or textured HUD quad in 1280x720 design space, top-left
+// origin. Corner order matches the shared HUD builder.
+
+static void AppendHudQuad(
+    List<float> vertices,
+    float left,
+    float top,
+    float right,
+    float bottom,
+    float u0,
+    float v0,
+    float u1,
+    float v1)
+{
+    var x0 = left / (BitmapHud.DesignWidth * 0.5f) - 1.0f;
+
+    var x1 = right / (BitmapHud.DesignWidth * 0.5f) - 1.0f;
+
+    var y0 = 1.0f - top / (BitmapHud.DesignHeight * 0.5f);
+
+    var y1 = 1.0f - bottom / (BitmapHud.DesignHeight * 0.5f);
+
+    (float X, float Y, float U, float V)[] corners =
+    [
+        (x0, y0, u0, v0),
+        (x1, y0, u1, v0),
+        (x1, y1, u1, v1),
+        (x0, y1, u0, v1),
+    ];
+
+    int[] order = [0, 1, 2, 0, 2, 3];
+
+    foreach (var index in order)
+    {
+        vertices.Add(corners[index].X);
+        vertices.Add(corners[index].Y);
+        vertices.Add(0.0f);
+
+        vertices.Add(1.0f);
+        vertices.Add(1.0f);
+        vertices.Add(1.0f);
+
+        vertices.Add(0.0f);
+        vertices.Add(0.0f);
+        vertices.Add(1.0f);
+
+        vertices.Add(corners[index].U);
+        vertices.Add(corners[index].V);
+    }
+}
+
+// Model names are lowercase letters, digits and minus, so they are
+// always safe to use as file names under the save folder.
+
+static string NormalizeModelName(string? value)
+{
+    var builder = new System.Text.StringBuilder();
+
+    foreach (var character in value ?? string.Empty)
+    {
+        if (builder.Length >= MaxModelNameLength)
+        {
+            break;
+        }
+
+        if (character is >= 'a' and <= 'z'
+            or >= 'A' and <= 'Z'
+            or >= '0' and <= '9')
+        {
+            builder.Append(char.ToLowerInvariant(character));
+        }
+        else if (character is '-' or '_' or ' ')
+        {
+            builder.Append('-');
+        }
+    }
+
+    var name = builder.ToString().Trim('-');
+
+    return name.Length == 0 ? DefaultModelName : name;
+}
+
+// F5 saves the next increment of the current model name: a name that
+// already ends in digits advances that number (demo-check1 ->
+// demo-check2), and any other name gains a 1 (demo-check ->
+// demo-check1). Existing files are skipped so a save never overwrites a
+// model that is already in the folder.
+
+// Deletes exactly the named model; every other file in the folder is
+// left untouched.
+
+static void DeleteModelFile(string folder, string name)
+{
+    File.Delete(Path.Combine(folder, name + ".gltf"));
+}
+
+static string NextModelName(string? current, string folder)
+{
+    var normalized = NormalizeModelName(current);
+
+    var digitStart = normalized.Length;
+
+    while (digitStart > 0 && char.IsAsciiDigit(normalized[digitStart - 1]))
+    {
+        --digitStart;
+    }
+
+    var baseName = normalized[..digitStart];
+
+    var number = 1;
+
+    if (digitStart < normalized.Length
+        && int.TryParse(normalized[digitStart..], out var parsed)
+        && parsed < int.MaxValue)
+    {
+        number = parsed + 1;
+    }
+
+    if (baseName.Length == 0)
+    {
+        baseName = DefaultModelName;
+
+        number = 1;
+    }
+
+    while (File.Exists(
+        Path.Combine(
+            folder,
+            baseName + number.ToString() + ".gltf")))
+    {
+        ++number;
+    }
+
+    return baseName + number.ToString();
+}
+
+// Uppercases and maps characters the bitmap font cannot draw (names in
+// the folder can come from anywhere) onto a dash.
+
+static string ToHudText(string? value)
+{
+    var text = (value ?? string.Empty).ToUpperInvariant();
+
+    var characters = new char[text.Length];
+
+    for (var index = 0; index < text.Length; ++index)
+    {
+        var character = text[index];
+
+        characters[index] = character == ' '
+            || BitmapHud.Charset.Contains(character)
+            ? character
+            : '-';
+    }
+
+    return new string(characters);
+}
+
+// The editor saves into one folder beside the other model assets, so
+// written files are easy to find and can be loaded again later.
+
+static string ResolveModelFolder(string? overrideFolder)
+{
+    if (!string.IsNullOrWhiteSpace(overrideFolder))
+    {
+        return Path.GetFullPath(overrideFolder);
+    }
+
+    var assetsFolder = Path.GetFullPath(
+        Path.Combine(
+            VoxelTextures.FindMaterialsFolder(),
+            "..",
+            ".."));
+
+    return Path.Combine(assetsFolder, "models", "voxel");
+}
+
+// The editor is always in exactly one of these modes; each mode owns
+// its input and its on-screen panel.
+
+internal enum EditorMode
+{
+    Edit,
+    TexturePicker,
+    LoadPicker,
+    DeletePicker,
 }

@@ -3,11 +3,13 @@ using System.Text.Json;
 namespace JOT.Demos.VoxelEditor;
 
 /// <summary>
-/// Writes a voxel world as text glTF 2.0: an indented JSON `.gltf`
-/// document plus a sidecar `.bin` buffer. Geometry is one primitive per
-/// block material (visible faces only), and the exact sparse grid is
-/// stored in the standard `extras` object so a reload is lossless even
-/// when a block is fully enclosed and contributes no faces.
+/// Writes a voxel world as a single text glTF 2.0 `.gltf` document. The
+/// binary buffer is embedded as a base64 `data:` URI, so the save folder
+/// holds only model files and never a sidecar `.bin`. Geometry is one
+/// primitive per block material (visible faces only), and the exact
+/// sparse grid is stored in the standard `extras` object so a reload is
+/// lossless even when a block is fully enclosed and contributes no
+/// faces.
 /// </summary>
 internal static class VoxelGltfExporter
 {
@@ -48,13 +50,12 @@ internal static class VoxelGltfExporter
 
         Directory.CreateDirectory(directory);
 
-        var binaryName = Path.GetFileNameWithoutExtension(fullPath) + ".bin";
-
-        var binaryPath = Path.Combine(directory, binaryName);
-
         var primitives = BuildPrimitives(world);
 
-        var byteLength = WriteBinary(binaryPath, primitives);
+        var binary = WriteBinary(primitives);
+
+        var bufferUri = "data:application/octet-stream;base64,"
+            + Convert.ToBase64String(binary);
 
         var bufferViews = new List<Dictionary<string, object?>>();
 
@@ -168,8 +169,8 @@ internal static class VoxelGltfExporter
             {
                 new Dictionary<string, object?>
                 {
-                    ["uri"] = binaryName,
-                    ["byteLength"] = byteLength,
+                    ["uri"] = bufferUri,
+                    ["byteLength"] = binary.Length,
                 },
             },
             ["bufferViews"] = bufferViews,
@@ -344,11 +345,10 @@ internal static class VoxelGltfExporter
         return primitives;
     }
 
-    private static long WriteBinary(
-        string path,
+    private static byte[] WriteBinary(
         List<PrimitiveData> primitives)
     {
-        using var stream = File.Create(path);
+        using var stream = new MemoryStream();
 
         using var writer = new BinaryWriter(stream);
 
@@ -388,7 +388,9 @@ internal static class VoxelGltfExporter
             primitive.IndexLength = stream.Position - primitive.IndexOffset;
         }
 
-        return stream.Length;
+        writer.Flush();
+
+        return stream.ToArray();
     }
 
     private static void Align(BinaryWriter writer)

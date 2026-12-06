@@ -87,8 +87,8 @@ internal static class VoxelGltfImporter
     /// <summary>
     /// Imports the written file through the engine's Assimp glue and
     /// returns its triangle count. Used by the self-test to prove the
-    /// JSON plus sidecar buffer is a real glTF, not only editor
-    /// metadata.
+    /// JSON document with its embedded buffer is a real glTF, not only
+    /// editor metadata.
     /// </summary>
     public static int ValidateWithAssimp(string path)
     {
