@@ -3,17 +3,17 @@
 // The world is a sparse integer grid. Blocks are placed and removed
 // with the mouse while a flying first-person camera moves with the
 // keyboard. Blocks sample real textures from assets/textures/materials
-// through one shared atlas, and the on-screen palette (T) chooses which
+// through one shared atlas, and the on-screen palette (P) chooses which
 // texture the next block uses; the default is "None" (plain shading).
 // The demo writes a single text glTF 2.0 `.gltf` document with its
 // buffer embedded as a data URI to assets/models/voxel, and the exact
 // grid is stored in the standard glTF `extras` object so saving and
 // loading is lossless. The save folder therefore holds only `.gltf`
 // models, never sidecar `.bin` files. F5 saves the next increment of the
-// current model name (demo-check -> demo-check1 -> demo-check2) and F9
-// lists the models in that folder. The same written file is imported
-// through the existing Assimp glue to prove it is real glTF, not only
-// editor data.
+// current model name (demo-check -> demo-check1 -> demo-check2), F7
+// deletes a selected model, and F9 loads one from that folder. The same
+// written file is imported through the existing Assimp glue to prove it
+// is real glTF, not only editor data.
 //
 // `--self-test` runs the texture atlas plus the export/load/Assimp round
 // trip headlessly and exits, so CI can validate the format without a
@@ -216,10 +216,6 @@ const string DeleteFooter =
 
 const int MaxVisibleLoadEntries = 14;
 
-const int MaxModelNameLength = 32;
-
-const string DefaultModelName = "model";
-
 // Layout constants of the shared BitmapHud design grid: glyph advance,
 // glyph height, and line advance, all in 1280x720 design pixels.
 
@@ -243,7 +239,7 @@ string? folderOverride = null;
 
 string? explicitPath = null;
 
-var modelName = DefaultModelName;
+var modelName = VoxelModelFiles.DefaultName;
 
 var loadOnStart = false;
 
@@ -274,7 +270,7 @@ for (var i = 0; i < args.Length; ++i)
                 throw new ArgumentException("--name requires a model name.");
             }
 
-            modelName = NormalizeModelName(args[++i]);
+            modelName = VoxelModelFiles.NormalizeName(args[++i]);
             break;
 
         case "--file":
@@ -292,7 +288,7 @@ for (var i = 0; i < args.Length; ++i)
             if (i + 1 < args.Length
                 && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
-                modelName = NormalizeModelName(args[++i]);
+                modelName = VoxelModelFiles.NormalizeName(args[++i]);
             }
 
             break;
@@ -304,7 +300,7 @@ for (var i = 0; i < args.Length; ++i)
             }
 
             saveOnStart = true;
-            modelName = NormalizeModelName(args[++i]);
+            modelName = VoxelModelFiles.NormalizeName(args[++i]);
             break;
 
         case "--self-test":
@@ -339,216 +335,18 @@ for (var i = 0; i < args.Length; ++i)
 var modelFolder = ResolveModelFolder(folderOverride);
 
 var savePath = explicitPath
-    ?? Path.Combine(modelFolder, modelName + ".gltf");
+    ?? VoxelModelFiles.PathFor(modelFolder, modelName);
 
 if (selfTest)
 {
-    Environment.ExitCode = RunSelfTest();
+    Environment.ExitCode = VoxelEditorSelfTest.Run();
 
     return;
-
-    static int RunSelfTest()
-    {
-        var failures = 0;
-
-        void Check(string name, bool condition)
-        {
-            if (condition)
-            {
-                Console.WriteLine($"PASS {name}.");
-                return;
-            }
-
-            Console.WriteLine($"FAIL {name}.");
-
-            ++failures;
-        }
-
-        var world = CreateSelfTestWorld();
-
-        var path = Path.Combine(
-            Path.GetTempPath(),
-            $"jot-voxel-selftest-{Guid.NewGuid():N}.gltf");
-
-        try
-        {
-            var atlas = VoxelTextures.BuildAtlasPixels(
-                VoxelTextures.FindMaterialsFolder());
-
-            Check(
-                "VoxelEditor builds the material atlas from the shared textures",
-                atlas.Length
-                    == VoxelTextures.AtlasWidth * VoxelTextures.AtlasHeight * 4);
-
-            var texturedTexels = 0;
-
-            for (var offset = 0; offset < atlas.Length; offset += 4)
-            {
-                if (atlas[offset] != byte.MaxValue
-                    || atlas[offset + 1] != byte.MaxValue
-                    || atlas[offset + 2] != byte.MaxValue)
-                {
-                    ++texturedTexels;
-                }
-            }
-
-            Check(
-                "VoxelEditor atlas holds the decoded texture pixels",
-                texturedTexels > 0);
-
-            Check(
-                "VoxelEditor palette fits its atlas tiles",
-                VoxelMaterials.Count <= VoxelTextures.Columns * VoxelTextures.Rows);
-
-            // Every face UV must land inside its own material tile, not
-            // in tile 0. This catches an atlas-origin omission that
-            // silently paints non-first tiles white.
-
-            var faceUvMismatch = false;
-
-            foreach (var material in VoxelMaterials.All)
-            {
-                var (left, top, right, bottom) =
-                    VoxelTextures.GetTileRect(material.Id);
-
-                ReadOnlySpan<Vector2> corners =
-                [
-                    new(0.0f, 0.0f),
-                    new(1.0f, 0.0f),
-                    new(0.0f, 1.0f),
-                    new(1.0f, 1.0f),
-                    new(0.5f, 0.5f),
-                ];
-
-                foreach (var corner in corners)
-                {
-                    var uv = VoxelTextures.MapTileUv(
-                        material.Id,
-                        corner.X,
-                        corner.Y);
-
-                    if (uv.X < left
-                        || uv.X > right
-                        || uv.Y < top
-                        || uv.Y > bottom)
-                    {
-                        faceUvMismatch = true;
-                    }
-                }
-            }
-
-            Check(
-                "VoxelEditor maps every face UV inside its material tile",
-                !faceUvMismatch);
-
-            var namingFolder = Path.Combine(
-                Path.GetTempPath(),
-                $"jot-voxel-names-{Guid.NewGuid():N}");
-
-            Directory.CreateDirectory(namingFolder);
-
-            try
-            {
-                Check(
-                    "F5 saves demo-check as demo-check1",
-                    NextModelName("demo-check", namingFolder) == "demo-check1");
-
-                File.WriteAllText(
-                    Path.Combine(namingFolder, "demo-check1.gltf"),
-                    "{}");
-
-                Check(
-                    "F5 skips an existing demo-check1 and saves demo-check2",
-                    NextModelName("demo-check", namingFolder) == "demo-check2");
-
-                Check(
-                    "F5 advances an already numbered name",
-                    NextModelName("demo-check2", namingFolder) == "demo-check3");
-
-                File.WriteAllText(
-                    Path.Combine(namingFolder, "keep-me.gltf"),
-                    "{}");
-
-                File.WriteAllText(
-                    Path.Combine(namingFolder, "delete-me.gltf"),
-                    "{}");
-
-                DeleteModelFile(namingFolder, "delete-me");
-
-                Check(
-                    "F7 deletes only the selected model",
-                    !File.Exists(Path.Combine(namingFolder, "delete-me.gltf"))
-                        && File.Exists(
-                            Path.Combine(namingFolder, "keep-me.gltf")));
-            }
-            finally
-            {
-                Directory.Delete(namingFolder, true);
-            }
-
-            VoxelGltfExporter.Export(path, world);
-
-            var text = File.ReadAllText(path);
-
-            Check(
-                "VoxelEditor writes a text glTF JSON document",
-                text.TrimStart().StartsWith('{')
-                    && text.Contains("\"asset\"", StringComparison.Ordinal)
-                    && text.Contains("\"extras\"", StringComparison.Ordinal));
-
-            Check(
-                "VoxelEditor embeds the buffer in the .gltf (no sidecar .bin)",
-                text.Contains(
-                    "data:application/octet-stream;base64,",
-                    StringComparison.Ordinal)
-                    && !File.Exists(Path.ChangeExtension(path, ".bin")));
-
-            var reloaded = VoxelGltfImporter.Load(path);
-
-            Check(
-                "VoxelEditor reload restores the exact block grid",
-                reloaded.HasSameBlocks(world));
-
-            var expectedTriangles = CountVisibleTriangles(world);
-
-            var importedTriangles = VoxelGltfImporter.ValidateWithAssimp(path);
-
-            Check(
-                "Assimp imports the written glTF with every visible face",
-                importedTriangles == expectedTriangles
-                    && expectedTriangles > 0);
-
-            Console.WriteLine(
-                $"  {world.Count} blocks, {expectedTriangles} triangles; "
-                + $"Assimp imported {importedTriangles}.");
-        }
-        catch (Exception exception)
-        {
-            Console.WriteLine($"FAIL VoxelEditor self-test threw: {exception}");
-
-            ++failures;
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-
-        if (failures == 0)
-        {
-            Console.WriteLine("VoxelEditor: all checks passed.");
-
-            return 0;
-        }
-
-        Console.WriteLine($"VoxelEditor: {failures} check(s) failed.");
-
-        return 1;
-    }
 }
 
 var world = loadOnStart
     ? VoxelGltfImporter.Load(savePath)
-    : CreateStarterWorld();
+    : VoxelScenes.CreateStarter();
 
 Console.WriteLine($"Model folder: '{Path.GetFullPath(modelFolder)}'.");
 
@@ -781,8 +579,8 @@ window.Run((currentWindow, deltaTime) =>
 
         // The palette is a modal screen opened with P. T toggles between
         // textured and flat-colored blocks, F5 saves the next increment
-        // of the current model name, and F9 lists the models in the save
-        // folder.
+        // of the current model name, F7 deletes a selected model, and F9
+        // loads one from the save folder.
 
         if (keyboard.WasKeyPressed(KeyCode.P))
         {
@@ -809,13 +607,13 @@ window.Run((currentWindow, deltaTime) =>
         {
             ReleaseMouse(mouse);
 
-            OpenDeletePrompt();
+            OpenModelPicker(EditorMode.DeletePicker);
         }
         else if (keyboard.WasKeyPressed(KeyCode.F9))
         {
             ReleaseMouse(mouse);
 
-            OpenLoadPrompt();
+            OpenModelPicker(EditorMode.LoadPicker);
         }
 
         if (mode == EditorMode.Edit)
@@ -1361,29 +1159,16 @@ void RefreshModelNames()
         : [];
 }
 
-void OpenLoadPrompt()
+void OpenModelPicker(EditorMode pickerMode)
 {
-    mode = EditorMode.LoadPicker;
+    mode = pickerMode;
 
     RefreshModelNames();
 
     modelIndex = 0;
 
     ShowOverlay(
-        BuildModelPromptText(mode),
-        modelNames.Count == 0 ? -1 : ModelHighlightLine());
-}
-
-void OpenDeletePrompt()
-{
-    mode = EditorMode.DeletePicker;
-
-    RefreshModelNames();
-
-    modelIndex = 0;
-
-    ShowOverlay(
-        BuildModelPromptText(mode),
+        BuildModelPromptText(pickerMode),
         modelNames.Count == 0 ? -1 : ModelHighlightLine());
 }
 
@@ -1531,13 +1316,10 @@ void BuildSwatchBuffer()
 
 string BuildModelPromptText(EditorMode pickerMode)
 {
-    var deleting = pickerMode == EditorMode.DeletePicker;
-
-    var title = deleting ? DeleteTitle : LoadTitle;
-
-    var emptyText = deleting ? DeleteEmptyText : LoadEmptyText;
-
-    var footer = deleting ? DeleteFooter : LoadFooter;
+    var (title, emptyText, footer) =
+        pickerMode == EditorMode.DeletePicker
+            ? (DeleteTitle, DeleteEmptyText, DeleteFooter)
+            : (LoadTitle, LoadEmptyText, LoadFooter);
 
     var lines = new List<string> { title };
 
@@ -1579,9 +1361,9 @@ int ModelHighlightLine()
 
 void SaveNextModel()
 {
-    var name = NextModelName(currentModelName, modelFolder);
+    var name = VoxelModelFiles.NextName(currentModelName, modelFolder);
 
-    var path = Path.Combine(modelFolder, name + ".gltf");
+    var path = VoxelModelFiles.PathFor(modelFolder, name);
 
     VoxelGltfExporter.Export(path, world);
 
@@ -1591,18 +1373,21 @@ void SaveNextModel()
         $"Saved {world.Count} blocks to '{Path.GetFullPath(path)}'.");
 }
 
+string? SelectedModelName()
+{
+    return modelNames.Count == 0
+        ? null
+        : modelNames[Math.Clamp(modelIndex, 0, modelNames.Count - 1)];
+}
+
 void CommitLoad()
 {
-    if (modelNames.Count == 0)
+    if (SelectedModelName() is not { } name)
     {
         return;
     }
 
-    modelIndex = Math.Clamp(modelIndex, 0, modelNames.Count - 1);
-
-    var name = modelNames[modelIndex];
-
-    var path = Path.Combine(modelFolder, name + ".gltf");
+    var path = VoxelModelFiles.PathFor(modelFolder, name);
 
     world = VoxelGltfImporter.Load(path);
 
@@ -1618,18 +1403,14 @@ void CommitLoad()
 
 void CommitDelete()
 {
-    if (modelNames.Count == 0)
+    if (SelectedModelName() is not { } name)
     {
         return;
     }
 
-    modelIndex = Math.Clamp(modelIndex, 0, modelNames.Count - 1);
+    var path = VoxelModelFiles.PathFor(modelFolder, name);
 
-    var name = modelNames[modelIndex];
-
-    var path = Path.Combine(modelFolder, name + ".gltf");
-
-    DeleteModelFile(modelFolder, name);
+    VoxelModelFiles.Delete(modelFolder, name);
 
     mode = EditorMode.Edit;
 
@@ -1684,83 +1465,6 @@ int PickOverlayRow(IMouse input, float hudScale, int rowCount)
     }
 
     return -1;
-}
-
-// The starter layout gives the editor a ground plane and a few textures
-// to look at; every block is ordinary grid data and can be removed
-// again.
-
-static VoxelWorld CreateStarterWorld()
-{
-    var world = new VoxelWorld();
-
-    for (var x = -5; x <= 5; ++x)
-    {
-        for (var z = -5; z <= 5; ++z)
-        {
-            world.Set(new Int3(x, 0, z), 3);
-        }
-    }
-
-    for (var y = 1; y <= 3; ++y)
-    {
-        world.Set(new Int3(-4, y, -4), 13);
-    }
-
-    for (var x = 3; x <= 4; ++x)
-    {
-        for (var y = 1; y <= 2; ++y)
-        {
-            for (var z = 3; z <= 4; ++z)
-            {
-                world.Set(new Int3(x, y, z), 5);
-            }
-        }
-    }
-
-    world.Set(new Int3(0, 1, 0), 14);
-
-    return world;
-}
-
-// The self-test world deliberately contains a fully enclosed block:
-// its faces contribute no geometry, so reloading the `extras` grid is
-// the only way to recover it. That makes the round trip meaningful.
-
-static VoxelWorld CreateSelfTestWorld()
-{
-    var world = CreateStarterWorld();
-
-    for (var x = 20; x <= 22; ++x)
-    {
-        for (var y = 0; y <= 2; ++y)
-        {
-            for (var z = -1; z <= 1; ++z)
-            {
-                world.Set(new Int3(x, y, z), 3);
-            }
-        }
-    }
-
-    return world;
-}
-
-static int CountVisibleTriangles(VoxelWorld world)
-{
-    var faces = 0;
-
-    foreach (var pair in world.Blocks)
-    {
-        foreach (var direction in VoxelGeometry.Directions)
-        {
-            if (!world.Contains(pair.Key + direction))
-            {
-                ++faces;
-            }
-        }
-    }
-
-    return faces * 2;
 }
 
 // Returns the nearest block under the ray plus the face normal the ray
@@ -2010,91 +1714,6 @@ static void AppendHudQuad(
         vertices.Add(corners[index].U);
         vertices.Add(corners[index].V);
     }
-}
-
-// Model names are lowercase letters, digits and minus, so they are
-// always safe to use as file names under the save folder.
-
-static string NormalizeModelName(string? value)
-{
-    var builder = new System.Text.StringBuilder();
-
-    foreach (var character in value ?? string.Empty)
-    {
-        if (builder.Length >= MaxModelNameLength)
-        {
-            break;
-        }
-
-        if (character is >= 'a' and <= 'z'
-            or >= 'A' and <= 'Z'
-            or >= '0' and <= '9')
-        {
-            builder.Append(char.ToLowerInvariant(character));
-        }
-        else if (character is '-' or '_' or ' ')
-        {
-            builder.Append('-');
-        }
-    }
-
-    var name = builder.ToString().Trim('-');
-
-    return name.Length == 0 ? DefaultModelName : name;
-}
-
-// F5 saves the next increment of the current model name: a name that
-// already ends in digits advances that number (demo-check1 ->
-// demo-check2), and any other name gains a 1 (demo-check ->
-// demo-check1). Existing files are skipped so a save never overwrites a
-// model that is already in the folder.
-
-// Deletes exactly the named model; every other file in the folder is
-// left untouched.
-
-static void DeleteModelFile(string folder, string name)
-{
-    File.Delete(Path.Combine(folder, name + ".gltf"));
-}
-
-static string NextModelName(string? current, string folder)
-{
-    var normalized = NormalizeModelName(current);
-
-    var digitStart = normalized.Length;
-
-    while (digitStart > 0 && char.IsAsciiDigit(normalized[digitStart - 1]))
-    {
-        --digitStart;
-    }
-
-    var baseName = normalized[..digitStart];
-
-    var number = 1;
-
-    if (digitStart < normalized.Length
-        && int.TryParse(normalized[digitStart..], out var parsed)
-        && parsed < int.MaxValue)
-    {
-        number = parsed + 1;
-    }
-
-    if (baseName.Length == 0)
-    {
-        baseName = DefaultModelName;
-
-        number = 1;
-    }
-
-    while (File.Exists(
-        Path.Combine(
-            folder,
-            baseName + number.ToString() + ".gltf")))
-    {
-        ++number;
-    }
-
-    return baseName + number.ToString();
 }
 
 // Uppercases and maps characters the bitmap font cannot draw (names in

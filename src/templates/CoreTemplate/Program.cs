@@ -247,8 +247,6 @@ const string HudFragmentShaderSource = """
 // uniform scale, so resizing never stretches the glyphs. Unknown
 // characters fail loudly inside the shared builder.
 
-const string HudCharset = BitmapHud.Charset;
-
 const string HudHelpText =
     "CONTROLS\n"
     + "H - HIDES THIS HELP\n"
@@ -274,10 +272,6 @@ const string HudHelpText =
 // help can be brought back without guessing.
 
 const string HudHiddenText = "H HELP";
-
-const float HudDesignWidth = 1280.0f;
-
-const float HudDesignHeight = 720.0f;
 
 // The scenario floor height and the sky box's edge length. The box
 // geometry spans 0..SkyBoxSize in its own space and is placed with its
@@ -308,47 +302,6 @@ const float SkyDomeWalkMargin = 5.0f;
 // images (floor, ceiling, left/right, front/back) so a set whose faces
 // do not line up can be corrected at runtime.
 
-float HudScale(
-    float viewportWidth,
-    float viewportHeight)
-{
-    return BitmapHud.Scale(viewportWidth, viewportHeight);
-}
-
-byte[] BuildHudAtlasPixels(
-    IReadOnlyDictionary<char, int> cellsByCharacter,
-    out int atlasWidth,
-    out int atlasHeight)
-{
-    return BitmapHud.BuildAtlasPixels(
-        cellsByCharacter,
-        out atlasWidth,
-        out atlasHeight);
-}
-
-float[] BuildHudTextVertices(
-    string text,
-    IReadOnlyDictionary<char, int> cellsByCharacter,
-    float viewportWidth,
-    float viewportHeight)
-{
-    return BitmapHud.BuildTextVertices(
-        text,
-        cellsByCharacter,
-        viewportWidth,
-        viewportHeight);
-}
-
-float[] BuildHudBarVertices(
-    string text,
-    float viewportWidth,
-    float viewportHeight)
-{
-    return BitmapHud.BuildBarVertices(
-        text,
-        viewportWidth,
-        viewportHeight);
-}
 // The sky box draws through its own program: the direction from the
 // camera to each vertex is sampled by the cube map.
 
@@ -442,42 +395,6 @@ float[] CreateGroundVertices(
     }
 
     return vertices;
-}
-
-// Rotates RGBA pixels 90 degrees clockwise. The old (x, y) lands at
-// (width - 1 - y, x) in the rotated image, which turns the top edge
-// into the right edge. The down sky face needs this turn so the sand
-// floor lines up with the walls.
-
-byte[] RotateImage90Clockwise(
-    byte[] pixels,
-    int width,
-    int height)
-{
-    const int Channels = 4;
-
-    var rotated = new byte[pixels.Length];
-
-    for (var y = 0; y < height; ++y)
-    {
-        for (var x = 0; x < width; ++x)
-        {
-            var source = ((y * width) + x) * Channels;
-
-            var targetX = width - 1 - y;
-
-            var targetY = x;
-
-            var target = ((targetY * height) + targetX) * Channels;
-
-            rotated[target + 0] = pixels[source + 0];
-            rotated[target + 1] = pixels[source + 1];
-            rotated[target + 2] = pixels[source + 2];
-            rotated[target + 3] = pixels[source + 3];
-        }
-    }
-
-    return rotated;
 }
 
 // Rotates RGBA pixels 90 degrees counter-clockwise. The old (x, y)
@@ -1864,17 +1781,12 @@ window.Run((currentWindow, deltaTime) =>
                     new Vector3(0.2f, 0.9f, 1.0f),
                     48)));
 
-        // HUD: atlas texture plus the help text quads. The glyph cells
-        // map in HudCharset order after the reserved cell 0 (bar).
+        // HUD: atlas texture plus the help text quads. The shared builder
+        // maps every character to its cell after the reserved bar cell.
 
-        var hudCellsByCharacter = new Dictionary<char, int>();
+        var hudCellsByCharacter = BitmapHud.CreateCells();
 
-        for (var i = 0; i < HudCharset.Length; ++i)
-        {
-            hudCellsByCharacter.Add(HudCharset[i], i + 1);
-        }
-
-        var hudAtlasPixels = BuildHudAtlasPixels(
+        var hudAtlasPixels = BitmapHud.BuildAtlasPixels(
             hudCellsByCharacter,
             out var hudAtlasWidth,
             out var hudAtlasHeight);
@@ -1891,36 +1803,36 @@ window.Run((currentWindow, deltaTime) =>
         hudBarBuffer = renderer.CreateVertexBuffer(
             new Mesh(
                 "hud bar",
-                BuildHudBarVertices(
+                BitmapHud.BuildBarVertices(
                     HudHelpText,
-                    HudDesignWidth,
-                    HudDesignHeight)));
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
 
         hudTextBuffer = renderer.CreateVertexBuffer(
             new Mesh(
                 "hud text",
-                BuildHudTextVertices(
+                BitmapHud.BuildTextVertices(
                     HudHelpText,
                     hudCellsByCharacter,
-                    HudDesignWidth,
-                    HudDesignHeight)));
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
 
         hudHintBarBuffer = renderer.CreateVertexBuffer(
             new Mesh(
                 "hud hint bar",
-                BuildHudBarVertices(
+                BitmapHud.BuildBarVertices(
                     HudHiddenText,
-                    HudDesignWidth,
-                    HudDesignHeight)));
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
 
         hudHintTextBuffer = renderer.CreateVertexBuffer(
             new Mesh(
                 "hud hint text",
-                BuildHudTextVertices(
+                BitmapHud.BuildTextVertices(
                     HudHiddenText,
                     hudCellsByCharacter,
-                    HudDesignWidth,
-                    HudDesignHeight)));
+                    BitmapHud.DesignWidth,
+                    BitmapHud.DesignHeight)));
 
         renderer.SetViewport(
             currentWindow.Width,
@@ -2699,11 +2611,11 @@ window.Run((currentWindow, deltaTime) =>
     // scales it uniformly (never stretching the glyphs) and anchors it
     // to the bottom-left of the current framebuffer.
 
-    var hudScale = HudScale(framebufferWidth, framebufferHeight);
+    var hudScale = BitmapHud.Scale(framebufferWidth, framebufferHeight);
 
-    var hudScaleX = HudDesignWidth * hudScale / framebufferWidth;
+    var hudScaleX = BitmapHud.DesignWidth * hudScale / framebufferWidth;
 
-    var hudScaleY = HudDesignHeight * hudScale / framebufferHeight;
+    var hudScaleY = BitmapHud.DesignHeight * hudScale / framebufferHeight;
 
     var hudTransform =
         Matrix4x4.CreateScale(hudScaleX, hudScaleY, 1.0f)
