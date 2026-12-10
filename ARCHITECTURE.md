@@ -7,9 +7,10 @@ JOT.NET/
 ├── LICENSE                         # License details
 ├── README.md                       # Main project documentation
 ├── assets/
+│   ├── demos/                      # Demos captures used by README.md
 │   ├── HOG2/                       # Benchmark maps for pathfinding research
-│   ├── 2dot5D/                      # 2.5D FPS sprites (enemy animation frames, gun sprites)
-│   ├── images/                      # Documentation and presentation images
+│   ├── 2dot5D/                     # 2.5D FPS sprites (enemy animation frames, gun sprites)
+│   ├── images/                     # Documentation and presentation images
 │   ├── maps/                       # Plain-text grid maps (RayCastDemo)
 │   │   └── raycast01.map
 │   ├── models/                     # Wavefront OBJ (.obj) + glTF 2 (.gltf/.glb) library
@@ -19,7 +20,6 @@ JOT.NET/
 │   │   ├── kenney_space-kit/
 │   │   ├── kenney_watercraft-pack/
 │   │   └── obj/
-│   ├── screenshots/                # Demo and template captures used by README.md
 │   ├── sounds/                     # Game-ready PCM WAV library (categorized)
 │   │   ├── Collisions/
 │   │   ├── Effects/
@@ -28,6 +28,7 @@ JOT.NET/
 │   │   ├── Ships/
 │   │   ├── UI/
 │   │   └── Weapons/
+│   ├── templates/                  # Templates captures used by README.md
 │   └── textures/                   # Texture library (materials, skybox, skydome)
 │       ├── materials/
 │       ├── skybox/
@@ -78,11 +79,14 @@ JOT.NET/
     │   │   ├── RayDemo.csproj
     │   │   └── Program.cs
     │   └── VoxelEditor/
-    │       ├── VoxelEditor.csproj
+    │       ├── VoxelEditorDemo.csproj
     │       ├── Program.cs
+    │       ├── VoxelEditorSelfTest.cs
     │       ├── VoxelGeometry.cs
     │       ├── VoxelGltfExporter.cs
     │       ├── VoxelGltfImporter.cs
+    │       ├── VoxelModelFiles.cs
+    │       ├── VoxelScenes.cs
     │       ├── VoxelTextures.cs
     │       └── VoxelWorld.cs
     ├── docs/
@@ -270,7 +274,10 @@ Validation and display conventions:
     of the current model name, `F7` opens a delete picker for the saved
     models, `F9` loads a model from the folder, and the help starts
     hidden until `H` is pressed. Assimp validates the written file, and
-    the exact grid is restored by a demo-local reader.
+    the exact grid is restored by a demo-local reader. `Program.cs` owns
+    the input/render loop; the headless checks live in
+    `VoxelEditorSelfTest.cs`, the scene layouts in `VoxelScenes.cs`, and
+    model naming/deletion in `VoxelModelFiles.cs`.
   - Demo polish: `JOT.Core.Rendering/Hud/BitmapHud` is the one
     code-generated HUD font/atlas/text/bar builder shared by
     CoreTemplate, RayCastDemo and VoxelEditor (1280x720 design space,
@@ -297,7 +304,7 @@ Validation and display conventions:
     the cube map and the flat floor texture immediately. The box is a
     fixed world object: its bottom sits on
     `y = 0` at the world origin and it never follows the camera, so
-    switching cameras or moving Duke up/down with Z/X leaves it in
+    switching cameras or moving Duke up/down with Q/E leaves it in
     place. The shader samples from the box centre so each wall shows
     the complete side-face texture, with the image horizon at
     mid-height. The box grass and sand floors span exactly the wall
@@ -309,8 +316,10 @@ Validation and display conventions:
     no longer rises or lowers with the camera; Duke's walkable radius is
     `SkyDomeRadius - 5`, which lets him approach the wall while keeping
     the startup orbit camera inside the dome, and the third-person boom
-    is pulled in at the wall so the shell never blocks the view. `Z`/`X`
-    raise and lower Duke while the Duke-following cameras track him;
+    is pulled in at the wall so the shell never blocks the view. `Q`/`E`
+    raise and lower Duke while the Duke-following cameras track him, and
+    `Z`/`X` widen and narrow the active camera field of view between 20
+    and 90 degrees.
     `F` resets only his height, `O` returns him to the origin without
     changing his facing, and his ground speed is 5 units per second
     (twice the original 2.5).

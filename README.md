@@ -144,10 +144,11 @@ JOT.NET/
 ├── AI.md                           # Prompts for expanding the game
 ├── ARCHITECTURE.md                 # Detailed project architecture & directory structure
 ├── assets/
+│   ├── demos/                      # Demos captures used by this README
 │   ├── HOG2/                       # Benchmark maps for pathfinding research
 │   ├── models/                     # Wavefront OBJ (.obj) + glTF 2 (.gltf/.glb) library
-│   ├── screenshots/                # Demo and template captures used by this README
 │   ├── sounds/                     # Game-ready PCM WAV library (categorized)
+│   ├── templates/                  # Templates captures used by this README
 │   └── textures/                   # Texture library (materials, skybox, skydome)
 ├── LICENSE                         # License details
 ├── README.md                       # Main project documentation
@@ -237,9 +238,9 @@ Rendering (CoreTemplate) - runtime-validated:
 - [x] Camera selection: the template starts in the third-person view that follows Duke. A terminal prompt first lists the six views (`orbit`, `cow-side`, `top-down`, `duke-first-person`, `duke-third-person`, `duke-top-down`) and a 10-second timeout keeps `duke-third-person`; the sky prompt then follows. `--camera <view>` sets the view directly, and `--no-prompt` skips both prompts for scripted runs.
 - [x] Sky selection: a terminal prompt first asks whether to load a skybox or a skydome, then lists only that kind's available choices; a 10-second timeout keeps the current sky at the first step and the current texture for the chosen kind at the second. It accepts `--skybox <name>`, `--skydome <name>`, `--no-prompt` and `--sky` for scripted runs. The skybox resolver accepts the bundled `rt/lf/up/dn/bk/ft`, `PX/NX/PY/NY/PZ/NZ` and compass/top-bottom file names.
 - [x] Sky box face controls: `1` rotates the floor image (including the flat sand plane), `2` rotates the ceiling image, `3` swaps the left and right wall images, and `4` swaps the front and back wall images. Each press rebuilds the cube map immediately.
-- [x] The sky box is a fixed world object whose bottom sits on `y = 0` at the world origin; it never follows the camera, so switching cameras or moving Duke up/down with Z/X leaves it in place. It samples from the box centre so each wall shows the complete side-face texture, with the image horizon at mid-height. The box grass and sand floors span exactly the wall footprint (200 x 200), so the floor ends at the wall bases, and the sand image maps once across the full plane. Duke can approach each box wall to within 5 units (walkable limit `SkyBoxSize/2 - 5`), and the third-person boom is clamped inside the box at the wall.
+- [x] The sky box is a fixed world object whose bottom sits on `y = 0` at the world origin; it never follows the camera, so switching cameras or moving Duke up/down with Q/E leaves it in place. It samples from the box centre so each wall shows the complete side-face texture, with the image horizon at mid-height. The box grass and sand floors span exactly the wall footprint (200 x 200), so the floor ends at the wall bases, and the sand image maps once across the full plane. Duke can approach each box wall to within 5 units (walkable limit `SkyBoxSize/2 - 5`), and the third-person boom is clamped inside the box at the wall.
 - [x] The sky dome is also fixed at the world origin with its horizon on `y = 0`, so it no longer rises or lowers with the camera. Duke can walk to within 5 units of the dome wall (walkable radius `SkyDomeRadius - 5`), the orbit camera remains inside the dome at startup, and the third-person boom is pulled in at the wall so the fixed shell never blocks the view.
-- [x] `Z`/`X` raise and lower Duke while the Duke-following cameras track him; the sky box and dome transforms stay fixed. `F` resets only his height to `y = 0` and leaves his current X/Z position unchanged; `O` returns him to the origin `(0, 0, 0)` without changing his facing. His ground speed is 5 units per second, twice the original 2.5.
+- [x] `Q`/`E` raise and lower Duke while the Duke-following cameras track him; `Z`/`X` widen and narrow the active camera field of view between 20 and 90 degrees. The sky box and dome transforms stay fixed. `F` resets only his height to `y = 0` and leaves his current X/Z position unchanged; `O` returns him to the origin `(0, 0, 0)` without changing his facing. His ground speed is 5 units per second, twice the original 2.5.
 
 Audio (AudioDemo) - runtime-validated:
 - [x] Native OpenAL binaries are provisioned for the harness (OpenAL.Soft).
@@ -310,7 +311,9 @@ Validation evidence (2026-11-25): full solution build 0 errors; CoreMathSmoke pa
 
 Update (2026-12-05): CoreTemplate now opens in the Duke-following third-person camera. The terminal first asks for a starting camera (10-second timeout keeps `duke-third-person`) and then shows the skybox/skydome prompt. The sky prompt asks for a skybox or skydome first and then lists only that kind's choices; blank input at either step keeps the current sky or the current texture for the chosen kind. The skydome is fixed at the origin with its horizon on `y = 0`, Duke's walkable radius is `SkyDomeRadius - 5` in dome mode and `SkyBoxSize/2 - 5` from each box wall in box mode, the box grass and sand floors span exactly `±100` on X/Z with the sand image mapped once, and `O` returns Duke to `(0, 0, 0)` without changing his facing. Keys `1`-`4` adjust the sky box faces at runtime (`1` floor, `2` ceiling, `3` left/right walls, `4` front/back walls). All six cameras exit 0 in box, dome and sky-off modes, and the full solution still builds with 0 errors.
 
-Update (2026-12-06): VoxelEditor now starts with the help hidden (H shows it), opens the texture palette with `P`, and toggles textured/flat-colored blocks with `T` (textured is the default). `F5` saves the next increment of the current model name (`demo-check.gltf` → `demo-check1.gltf` → `demo-check2.gltf`), skipping names that already exist. Models are single-file text glTF 2.0 documents: the buffer is embedded as a base64 data URI, so the save/load folder holds only `.gltf` files and no sidecar `.bin`. The self-test now covers atlas build, per-material face UV mapping (all six faces sample the correct tile), name incrementing, single-model delete, embedded-buffer export with no sidecar, exact reload and Assimp import (12 checks); the starter `demo-check` model was rewritten with an embedded buffer and its sidecar was removed. Escape dismisses an open texture palette or load picker and closes the editor only when no panel is open; an interactive F9 → Esc → Esc run kept the editor alive after the first press and closed it after the second. `F7` opens a model-delete picker: Up/Down, the wheel or a click selects a `.gltf`, Enter deletes exactly that file, and Esc cancels. An interactive run with two temporary models removed only the selected one, left the other in place, and kept the editor running.
+Update (2026-12-06): VoxelEditor now starts with the help hidden (H shows it), opens the texture palette with `P`, and toggles textured/flat-colored blocks with `T` (textured is the default). `F5` saves the next increment of the current model name (`demo-check.gltf` → `demo-check1.gltf` → `demo-check2.gltf`), skipping names that already exist. Models are single-file text glTF 2.0 documents: the buffer is embedded as a base64 data URI, so the save/load folder holds only `.gltf` files and no sidecar `.bin`. The self-test now covers atlas build, per-material face UV mapping (all six faces sample the correct tile), name incrementing, single-model delete, embedded-buffer export with no sidecar, exact reload and Assimp import (12 checks); the starter `demo-check` model was rewritten with an embedded buffer and its sidecar was removed. Escape dismisses an open texture palette, load picker or delete picker and closes the editor only when no panel is open; an interactive F9 → Esc → Esc run kept the editor alive after the first press and closed it after the second. `F7` opens a model-delete picker: Up/Down, the wheel or a click selects a `.gltf`, Enter deletes exactly that file, and Esc cancels. An interactive run with two temporary models removed only the selected one, left the other in place, and kept the editor running.
+
+Update (2026-12-09): CoreTemplate swapped the zoom and Duke-height keys. `Z`/`X` now widen and narrow the active camera field of view between 20 and 90 degrees, and `Q`/`E` now raise and lower Duke; the on-screen help lists the new bindings. The full solution builds with 0 errors and CoreTemplate `--frames 3 --no-prompt` exits 0.
 
 [Back to Table of Contents](#toc)
 
@@ -334,18 +337,18 @@ dotnet run --project src/demos/VoxelEditor
 
 ## 🎮 <a name="demos-and-templates">Demos and Templates</a>
 
-Every demo is a standalone application built only on **Infrastructure + Core**. Each one proves a subsystem end to end, runs without Toolkits or Framework, and can be launched directly from the repository. The animated captures below live in `assets/screenshots/` and link to their full-size GIFs.
+Every demo is a standalone application built only on **Infrastructure + Core**. Each one proves a subsystem end to end, runs without Toolkits or Framework, and can be launched directly from the repository. The animated captures below live in `assets/demos/` or `assets/templates/` and link to their full-size GIFs.
 
 ### Demos
 
 | AudioDemo | RayDemo |
 |:---:|:---:|
-| [![AudioDemo](assets/screenshots/AudioDemo.gif)](assets/screenshots/AudioDemo.gif) | [![RayDemo](assets/screenshots/RayDemo.gif)](assets/screenshots/RayDemo.gif) |
+| [![AudioDemo](assets/demos/AudioDemo.gif)](assets/demos/AudioDemo.gif) | [![RayDemo](assets/demos/RayDemo.gif)](assets/demos/RayDemo.gif) |
 | Positional OpenAL audio, procedural synthesis and WAV playback. | CPU Monte Carlo path tracer with BVH model rendering. |
 
 | RayCastDemo | VoxelEditor |
 |:---:|:---:|
-| [![RayCastDemo](assets/screenshots/RayCastDemo.gif)](assets/screenshots/RayCastDemo.gif) | [![VoxelEditor](assets/screenshots/VoxelEditorDemo.gif)](assets/screenshots/VoxelEditorDemo.gif) |
+| [![RayCastDemo](assets/demos/RayCastDemo.gif)](assets/demos/RayCastDemo.gif) | [![VoxelEditor](assets/demos/VoxelEditorDemo.gif)](assets/demos/VoxelEditorDemo.gif) |
 | Wolfenstein-style 2.5D raycasting FPS with combat and audio. | Minecraft-style voxel editor with textured blocks and glTF save/load. |
 
 - **AudioDemo** — validates `JOT.Core.Audio` on the OpenAL glue: device and listener lifecycle, engine-synthesized sine tones, WAV files, transcribed melodies and positional playback. Run it with `dotnet run --project src/demos/AudioDemo`.
@@ -358,7 +361,7 @@ Every demo is a standalone application built only on **Infrastructure + Core**. 
 
 | Core Template |
 |:---:|
-| [![Core Template](assets/screenshots/CoreTemplate.gif)](assets/screenshots/CoreTemplate.gif) |
+| [![Core Template](assets/templates/CoreTemplate.gif)](assets/templates/CoreTemplate.gif) |
 
 **Core Template** (`src/templates/CoreTemplate`) is the reference application for the minimum viable engine. It uses only **Infrastructure + Core** and validates the complete scene pipeline end to end: windowing and input, six camera views, directional lighting and shadows, OBJ/glTF model loading, selectable skybox and skydome, debug volumes, the shared bitmap HUD, and positional audio. Start from it when a project should stay dependency-light. Run it with `dotnet run --project src/templates/CoreTemplate`.
 

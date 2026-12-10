@@ -116,11 +116,14 @@ JOT.NET/
     │   │   ├── RayDemo.csproj
     │   │   └── Program.cs
     │   └── VoxelEditor/
-    │       ├── VoxelEditor.csproj
+    │       ├── VoxelEditorDemo.csproj
     │       ├── Program.cs
+    │       ├── VoxelEditorSelfTest.cs
     │       ├── VoxelGeometry.cs
     │       ├── VoxelGltfExporter.cs
     │       ├── VoxelGltfImporter.cs
+    │       ├── VoxelModelFiles.cs
+    │       ├── VoxelScenes.cs
     │       ├── VoxelTextures.cs
     │       └── VoxelWorld.cs
     ├── docs/
@@ -459,7 +462,7 @@ where no Core abstraction is warranted):
       VoxelEditor share one font and scale uniformly. CoreTemplate:
       help is one option per row with a CONTROLS header and an
       always-visible `H HELP` hint when hidden; the explosion boom no
-      longer loops and fires only on SPACE; Q/E widen/narrow the
+      longer loops and fires only on SPACE; Z/X widen/narrow the
       active camera field of view between 20 and 90 degrees; Cow and
       Duke render from their glTF material base colors over a white
       texel (neither has UVs or a texture); models are spread farther
@@ -944,7 +947,7 @@ Rendering (CoreTemplate):
 - [x] Core.Rendering.Meshes.Mesh implements IMesh without referencing any third-party namespace.
 - [x] SimpleRenderer draws meshes through a camera's view and projection matrices.
 - [x] The CoreTemplate scene renders for a frame budget and the application exits cleanly (exit 0).
-- [x] Camera selection and sky selection: CoreTemplate opens in the Duke-following third-person camera. The terminal first lists the six camera views and a 10-second timeout keeps `duke-third-person`; the sky prompt follows, first asking whether to load a skybox or a skydome and then listing only that kind's choices before the window opens. A 10-second timeout keeps the current sky at the first step and the current texture for the chosen kind at the second, and `--camera`, `--skybox`, `--skydome` and `--sky` set the same choices directly, while `--no-prompt` skips both prompts. The face resolver accepts the bundled `rt/lf/up/dn/bk/ft`, `PX/NX/PY/NY/PZ/NZ` and compass/top-bottom names. `1` rotates the floor face (and the flat sand plane), `2` rotates the ceiling face, `3` swaps the left/right wall images and `4` swaps the front/back wall images, each rebuilding the cube map immediately. The box is a fixed world object whose bottom sits on `y = 0` at the world origin and never follows the camera, so switching cameras or moving Duke up/down with Z/X leaves it in place. The shader samples from the box centre so each wall shows the complete side-face texture, with the image horizon at mid-height. The box grass and sand floors span exactly the wall footprint (200 x 200), so the floor ends at the wall bases, and the sand image maps once across the full plane. Duke can approach each box wall to within 5 units (`SkyBoxSize/2 - 5`), and the third-person boom is clamped inside the box at the wall. The dome is fixed at the origin too, with its horizon on `y = 0`, so it no longer rises or lowers with the camera; Duke can walk to within 5 units of the dome wall (`SkyDomeRadius - 5`), the startup orbit camera stays inside it, and the third-person boom is pulled in at the wall so the shell never blocks the view. `Z`/`X` raise and lower Duke while the Duke-following cameras track him; `F` resets only his height to `y = 0` without changing his X/Z position, `O` returns him to the origin `(0, 0, 0)` without changing his facing, and his ground speed is 5 units per second (twice the original 2.5).
+- [x] Camera selection and sky selection: CoreTemplate opens in the Duke-following third-person camera. The terminal first lists the six camera views and a 10-second timeout keeps `duke-third-person`; the sky prompt follows, first asking whether to load a skybox or a skydome and then listing only that kind's choices before the window opens. A 10-second timeout keeps the current sky at the first step and the current texture for the chosen kind at the second, and `--camera`, `--skybox`, `--skydome` and `--sky` set the same choices directly, while `--no-prompt` skips both prompts. The face resolver accepts the bundled `rt/lf/up/dn/bk/ft`, `PX/NX/PY/NY/PZ/NZ` and compass/top-bottom names. `1` rotates the floor face (and the flat sand plane), `2` rotates the ceiling face, `3` swaps the left/right wall images and `4` swaps the front/back wall images, each rebuilding the cube map immediately. The box is a fixed world object whose bottom sits on `y = 0` at the world origin and never follows the camera, so switching cameras or moving Duke up/down with Q/E leaves it in place. The shader samples from the box centre so each wall shows the complete side-face texture, with the image horizon at mid-height. The box grass and sand floors span exactly the wall footprint (200 x 200), so the floor ends at the wall bases, and the sand image maps once across the full plane. Duke can approach each box wall to within 5 units (`SkyBoxSize/2 - 5`), and the third-person boom is clamped inside the box at the wall. The dome is fixed at the origin too, with its horizon on `y = 0`, so it no longer rises or lowers with the camera; Duke can walk to within 5 units of the dome wall (`SkyDomeRadius - 5`), the startup orbit camera stays inside it, and the third-person boom is pulled in at the wall so the shell never blocks the view. `Q`/`E` raise and lower Duke while the Duke-following cameras track him, and `Z`/`X` widen and narrow the active camera field of view between 20 and 90 degrees; `F` resets only his height to `y = 0` without changing his X/Z position, `O` returns him to the origin `(0, 0, 0)` without changing his facing, and his ground speed is 5 units per second (twice the original 2.5).
 
 Audio (AudioDemo):
 - [x] Native OpenAL binaries are provisioned for the harness (OpenAL.Soft).
@@ -1102,7 +1105,19 @@ one is open and closes the editor only when no panel is open. An
 interactive F9 -> Esc -> Esc run kept the editor alive after the first
 press and closed it after the second. An interactive F7 -> Enter run
 with two temporary models deleted only the selected file, preserved the
-other, and kept the editor running.
+other, and kept the editor running. Maintainability pass (same day): the
+headless checks moved to `VoxelEditorSelfTest.cs`, the scene layouts to
+`VoxelScenes.cs`, and model naming/deletion to `VoxelModelFiles.cs`,
+leaving `Program.cs` for input, rendering and panels. CoreTemplate lost
+an unused image-rotation helper and its pass-through HUD wrappers, and
+now calls `BitmapHud` directly. Full solution build 0 errors;
+VoxelEditor self-test 12/12; CoreTemplate `--frames 3` exits 0.
+
+Update (2026-12-09): CoreTemplate swapped the zoom and Duke-height
+keys. `Z`/`X` now widen and narrow the active camera field of view between
+20 and 90 degrees, and `Q`/`E` now raise and lower Duke; the HUD help
+lists the new bindings. The full solution builds with 0 errors and
+CoreTemplate `--frames 3 --no-prompt` exits 0.
 
 # CORE TEMPLATE VALIDATION
 
