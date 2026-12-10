@@ -337,33 +337,95 @@ dotnet run --project src/demos/VoxelEditor
 
 ## 🎮 <a name="demos-and-templates">Demos and Templates</a>
 
-Every demo is a standalone application built only on **Infrastructure + Core**. Each one proves a subsystem end to end, runs without Toolkits or Framework, and can be launched directly from the repository. The animated captures below live in `assets/demos/` or `assets/templates/` and link to their full-size GIFs.
+Every demo is a standalone application built only on **Infrastructure + Core**. Each one proves a subsystem end to end, runs without Toolkits or Framework, and can be launched directly from the repository. The animated captures below live in `assets/demos/` and `assets/templates/` and link to their full-size GIFs.
 
 ### Demos
 
-| AudioDemo | RayDemo |
-|:---:|:---:|
-| [![AudioDemo](assets/demos/AudioDemo.gif)](assets/demos/AudioDemo.gif) | [![RayDemo](assets/demos/RayDemo.gif)](assets/demos/RayDemo.gif) |
-| Positional OpenAL audio, procedural synthesis and WAV playback. | CPU Monte Carlo path tracer with BVH model rendering. |
+#### AudioDemo
 
-| RayCastDemo | VoxelEditor |
-|:---:|:---:|
-| [![RayCastDemo](assets/demos/RayCastDemo.gif)](assets/demos/RayCastDemo.gif) | [![VoxelEditor](assets/demos/VoxelEditorDemo.gif)](assets/demos/VoxelEditorDemo.gif) |
-| Wolfenstein-style 2.5D raycasting FPS with combat and audio. | Minecraft-style voxel editor with textured blocks and glTF save/load. |
+[![AudioDemo](assets/demos/AudioDemo.gif)](assets/demos/AudioDemo.gif)
 
-- **AudioDemo** — validates `JOT.Core.Audio` on the OpenAL glue: device and listener lifecycle, engine-synthesized sine tones, WAV files, transcribed melodies and positional playback. Run it with `dotnet run --project src/demos/AudioDemo`.
-- **CoreMathSmoke** — console-only validation of `JOT.Core.Math`: transforms, rays, planes, bounding volumes, frusta, and the intersection helpers used by the demos. It has no window and no capture. Run it with `dotnet run --project src/demos/CoreMathSmoke`.
-- **RayDemo** — a smallpt-faithful CPU path tracer rendered into an engine window, with an optional imported triangle mesh through a demo-local BVH. It proves the rendering and image-upload path without the raster pipeline. Run it with `dotnet run --project src/demos/RayDemo`.
-- **RayCastDemo** — a playable Wolfenstein-style 2.5D FPS: textured walls, enemy billboards, three weapons, hitscan combat and one-shot positional audio. It shows how far the Infrastructure + Core layers go for a complete game loop. Run it with `dotnet run --project src/demos/RayCastDemo`.
-- **VoxelEditor** - a Minecraft-style construction world with mouse look, flying movement, textured blocks by default, an on-screen texture palette (`P`) from `assets/textures/materials`, and lossless single-file text glTF 2.0 save/load (F5 increments the current model name, F7 deletes a selected model). It validates mouse input, texture atlases and the demo-local glTF round trip. Run it with `dotnet run --project src/demos/VoxelEditor`.
+**What it does:** exercises `JOT.Core.Audio` through the OpenAL infrastructure glue, from device and listener setup to synthesized tones, WAV files, transcribed melodies and positional playback. Run it with `dotnet run --project src/demos/AudioDemo`.
+
+| Feature | Status |
+|---|---|
+| OpenAL device and listener lifecycle | ✅ Implemented |
+| Engine-synthesized sine tones | ✅ Implemented |
+| WAV file playback (`assets/sounds`) | ✅ Implemented |
+| Transcribed melodies (Super Mario, Tetris, Zelda: Song of Storms) | ✅ Implemented |
+| Positional playback to the right of the listener | ✅ Implemented |
+| Menu selection, early stop and clean quit (`Q`) | ✅ Implemented |
+
+#### RayDemo
+
+[![RayDemo](assets/demos/RayDemo.gif)](assets/demos/RayDemo.gif)
+
+**What it does:** renders a smallpt-faithful CPU Monte Carlo path tracer into an engine window, with an optional imported triangle mesh rendered through a demo-local BVH. It proves the rendering and image-upload path without the raster pipeline. Run it with `dotnet run --project src/demos/RayDemo`.
+
+| Feature | Status |
+|---|---|
+| Modified Cornell box with diffuse, specular and glass BRDFs | ✅ Implemented |
+| Global illumination, explicit light sampling, tent antialiasing and Russian roulette | ✅ Implemented |
+| Multithreaded passes striped across all logical cores | ✅ Implemented |
+| Live 1280x720 window with auto-close at the pass budget and Escape to exit | ✅ Implemented |
+| Terminal-first pass budget and resolution setup with time estimates | ✅ Implemented |
+| Optional triangle-mesh scene through a demo-local BVH (Möller–Trumbore, median split, slab traversal) | ✅ Implemented |
+| Upright display quad for rendered images and imported models | ✅ Implemented |
+
+#### RayCastDemo
+
+[![RayCastDemo](assets/demos/RayCastDemo.gif)](assets/demos/RayCastDemo.gif)
+
+**What it does:** runs a playable Wolfenstein-style 2.5D FPS on top of Infrastructure + Core, combining raycasting, sprites, combat, a HUD and positional audio in one game loop. Run it with `dotnet run --project src/demos/RayCastDemo`.
+
+| Feature | Status |
+|---|---|
+| Wolfenstein-style 2.5D raycasting with textured, y-side-shaded walls | ✅ Implemented |
+| Animated depth-buffered enemy billboards with chase, attack and death frames | ✅ Implemented |
+| Hit points, health bar, win at zero enemies and "You died." at zero HP | ✅ Implemented |
+| Three weapons (pistol, machine gun, shotgun) with distinct sheets, cooldowns and damage | ✅ Implemented |
+| Hitscan combat with one-shot positional gunshot and hit sounds | ✅ Implemented |
+| Map loading from the plain-text asset `assets/maps/raycast01.map` | ✅ Implemented |
+| On-screen bitmap HUD with hidden help (`H`) and per-axis wall sliding | ✅ Implemented |
+
+#### VoxelEditor
+
+[![VoxelEditor](assets/demos/VoxelEditorDemo.gif)](assets/demos/VoxelEditorDemo.gif)
+
+**What it does:** provides a Minecraft-style construction world with mouse look, flying movement, textured blocks, an on-screen texture palette and lossless single-file glTF save/load. It validates mouse input, the material atlas and the demo-local glTF round trip. Run it with `dotnet run --project src/demos/VoxelEditor`.
+
+| Feature | Status |
+|---|---|
+| Sparse voxel grid with left-click placement and right-click removal | ✅ Implemented |
+| Center-screen ray/AABB picking with a target outline | ✅ Implemented |
+| Flying first-person camera (TAB or click to capture, WASD, SPACE/SHIFT) | ✅ Implemented |
+| Textured blocks by default from a shared material atlas; `T` toggles flat colors | ✅ Implemented |
+| Texture palette (`P`) with real swatches, wheel/arrow/click selection and `None` default | ✅ Implemented |
+| Single-file text glTF 2.0 save/load with embedded buffer and the grid kept in `extras` | ✅ Implemented |
+| `F5` incrementing save names, `F9` load picker and `F7` delete picker | ✅ Implemented |
+| Help hidden by default (`H`), and Escape dismisses panels before closing | ✅ Implemented |
 
 ### Templates
 
-| Core Template |
-|:---:|
-| [![Core Template](assets/templates/CoreTemplate.gif)](assets/templates/CoreTemplate.gif) |
+#### Core Template
 
-**Core Template** (`src/templates/CoreTemplate`) is the reference application for the minimum viable engine. It uses only **Infrastructure + Core** and validates the complete scene pipeline end to end: windowing and input, six camera views, directional lighting and shadows, OBJ/glTF model loading, selectable skybox and skydome, debug volumes, the shared bitmap HUD, and positional audio. Start from it when a project should stay dependency-light. Run it with `dotnet run --project src/templates/CoreTemplate`.
+[![Core Template](assets/templates/CoreTemplate.gif)](assets/templates/CoreTemplate.gif)
+
+**What it does:** acts as the reference application for the minimum viable engine. It uses only **Infrastructure + Core** and validates the complete scene pipeline end to end, from windowing and input to models, sky, shadows, HUD and audio. Start from it when a project should stay dependency-light. Run it with `dotnet run --project src/templates/CoreTemplate`.
+
+| Feature | Status |
+|---|---|
+| Windowing and keyboard/mouse input | ✅ Implemented |
+| Six camera views (orbit, cow-side, top-down, Duke first/third person, Duke top-down) | ✅ Implemented |
+| Directional lighting and shadows | ✅ Implemented |
+| OBJ/glTF model loading | ✅ Implemented |
+| Selectable skybox and skydome with runtime face adjustments (`1`–`4`) | ✅ Implemented |
+| Debug volumes (AABB, OBB, bounding sphere) with per-axis collision sliding | ✅ Implemented |
+| Shared bitmap HUD | ✅ Implemented |
+| Camera zoom (`Z`/`X`) and Duke height (`Q`/`E`) | ✅ Implemented |
+| Positional audio emitter fired with `SPACE` | ✅ Implemented |
+
+#### Full Template (Phase 4 placeholder)
 
 **Full Template** (`src/templates/FullTemplate`) is the counterpart that **will** demonstrate the complete engine stack — **Infrastructure + Core + Toolkits + Framework** — using the same scenario expressed through the higher-level services. Its purpose is twofold: show the full set of engine capabilities, and show the **reduction in application code** compared with the Core Template, because scenes, asset management, application lifecycle and gameplay plumbing move into Toolkits and Framework. It is a Phase 4 target and is currently a placeholder; the Core Template remains the validated reference until those layers land.
 
