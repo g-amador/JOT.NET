@@ -30,14 +30,14 @@ public sealed class SilkWindow : IWindow
     public string Title { get; }
 
     /// <summary>
-    /// Gets the window width in pixels.
+    /// Gets the window width in framebuffer pixels.
     /// </summary>
-    public int Width { get; }
+    public int Width => Math.Max(1, _window.FramebufferSize.X);
 
     /// <summary>
-    /// Gets the window height in pixels.
+    /// Gets the window height in framebuffer pixels.
     /// </summary>
-    public int Height { get; }
+    public int Height => Math.Max(1, _window.FramebufferSize.Y);
 
     /// <summary>
     /// Gets a value indicating whether the window is currently running.
@@ -74,13 +74,12 @@ public sealed class SilkWindow : IWindow
     public SilkWindow(string title, int width, int height)
     {
         Title = title;
-        Width = width;
-        Height = height;
 
         var options = SilkWindowing.WindowOptions.Default with
         {
             Title = title,
-            Size = new Vector2D<int>(width, height)
+            Size = new Vector2D<int>(width, height),
+            WindowBorder = SilkWindowing.WindowBorder.Resizable
         };
 
         _window = SilkWindowing.Window.Create(options);
@@ -131,6 +130,10 @@ public sealed class SilkWindow : IWindow
         _timer.TotalTime += deltaTime;
 
         _update?.Invoke(this, deltaTime);
+
+        // Clear the latched key-down edges after the frame so the next
+        // frame reports only presses that happen after this one.
+        _input?.EndFrame();
     }
 
     /// <summary>
