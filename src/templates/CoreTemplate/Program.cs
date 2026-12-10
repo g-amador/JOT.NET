@@ -258,10 +258,10 @@ const string HudHelpText =
     + "2 - ROTATE SKY CEILING\n"
     + "3 - SWAP LEFT/RIGHT WALLS\n"
     + "4 - SWAP FRONT/BACK WALLS\n"
-    + "C - CAMERA   Q/E - ZOOM\n"
+    + "C - CAMERA   Z/X - ZOOM\n"
     + "W/S - FORWARD/BACK\n"
     + "A/D - SIDESTEP\n"
-    + "Z/X - DUKE UP/DOWN\n"
+    + "Q/E - DUKE UP/DOWN\n"
     + "F - DUKE HEIGHT 0\n"
     + "O - DUKE TO ORIGIN\n"
     + "MOUSE - LOOK OR DUKE FOLLOWS\n"
@@ -2626,7 +2626,7 @@ window.Run((currentWindow, deltaTime) =>
 
     var activeCamera = cameras[activeCameraIndex];
 
-    // Q widens the field of view (zoom out) and E narrows it (zoom
+    // Z widens the field of view (zoom out) and X narrows it (zoom
     // in), clamped so the perspective never inverts or collapses.
     // Held keys repeat every frame, and the active view keeps its own
     // field of view across camera switches.
@@ -2639,22 +2639,22 @@ window.Run((currentWindow, deltaTime) =>
 
     var frameSeconds = (float)deltaTime;
 
-    if (keyboard.IsKeyPressed(KeyCode.Q))
+    if (keyboard.IsKeyPressed(KeyCode.Z))
     {
         activeCamera.FieldOfView = MathF.Min(
             maxFieldOfView,
             activeCamera.FieldOfView + zoomRadiansPerSecond * frameSeconds);
     }
 
-    if (keyboard.IsKeyPressed(KeyCode.E))
+    if (keyboard.IsKeyPressed(KeyCode.X))
     {
         activeCamera.FieldOfView = MathF.Max(
             minFieldOfView,
             activeCamera.FieldOfView - zoomRadiansPerSecond * frameSeconds);
     }
 
-    if (keyboard.WasKeyPressed(KeyCode.Q)
-        || keyboard.WasKeyPressed(KeyCode.E))
+    if (keyboard.WasKeyPressed(KeyCode.Z)
+        || keyboard.WasKeyPressed(KeyCode.X))
     {
         Console.WriteLine(
             $"Camera field of view: {activeCamera.FieldOfView * 180.0f / MathF.PI:F0} degrees.");
@@ -2912,14 +2912,14 @@ window.Run((currentWindow, deltaTime) =>
             }
         }
 
-        // Z/X raise and lower Duke, above or below the floor, so the
+        // Q/E raise and lower Duke, above or below the floor, so the
         // volumes and the scene can be inspected from any height. F
         // drops him back onto the floor at height 0. Vertical movement
         // skips the horizontal collision test on purpose: it is a free
         // inspection control, not a physical climb.
 
-        var riseInput = (keyboard.IsKeyPressed(KeyCode.Z) ? 1.0f : 0.0f)
-            - (keyboard.IsKeyPressed(KeyCode.X) ? 1.0f : 0.0f);
+        var riseInput = (keyboard.IsKeyPressed(KeyCode.Q) ? 1.0f : 0.0f)
+            - (keyboard.IsKeyPressed(KeyCode.E) ? 1.0f : 0.0f);
 
         if (riseInput != 0.0f)
         {
@@ -3060,7 +3060,7 @@ window.Run((currentWindow, deltaTime) =>
     // it, so the active camera always stays within the dome. The sky box
     // is also a fixed world object: its bottom sits on the scenario
     // floor at y = 0 and it never follows the camera, so camera switches
-    // and Duke's Z/X height movement leave it where it is. The box
+    // and Duke's Q/E height movement leave it where it is. The box
     // shader samples from the box centre, so the full side-face textures
     // map onto the walls: the image horizon is at mid-height, with
     // ground below and sky above. The face images themselves carry any
