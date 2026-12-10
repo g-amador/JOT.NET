@@ -18,18 +18,19 @@ Designed for experimentation, education, prototyping, and Massively Multiplayer 
 
 ## 🚧 Project Status
 
-JOT.NET is currently **experimental and not production ready**. Current priorities include:
+JOT.NET is currently **experimental and not production ready**. Status:
 
-- Engine architecture established (Infrastructure + Core layers)
-- Infrastructure layer implemented and runtime-validated
-- Core engine systems (Math, Rendering, Audio) implemented and runtime-validated
-- Core Template validation is complete (Steps 1-9 closed 2026-11-23; the AudioDemo early stop was confirmed interactively on 2026-12-05); the four pre-Toolkits common-layer steps are implemented and runtime-validated
-- RayDemo now has a terminal-first interactive render setup: the terminal asks for the pass budget and one of five standard resolutions with measured time estimates, then renders every pass before opening the window, which shows only the finished image. The optional second scene imports an assets/models triangle mesh and renders it through a demo-local BVH with Möller–Trumbore intersection; the model is centred on the floor with the mirror and glass spheres hidden, and the image displays upright.
-- VoxelEditor provides a Minecraft-style construction world with mouse look, WASD flying, textured blocks by default (`T` switches between textures and flat colors), an on-screen texture palette (`P`) backed by `assets/textures/materials` with `None` as the default, left-place/right-remove editing, and lossless single-file text glTF 2.0 save/load (`.gltf` with an embedded buffer) in `assets/models/voxel`. F5 saves the next increment of the current model name (`demo-check` → `demo-check1` → `demo-check2`), F7 deletes a selected model, F9 loads a model, and the help starts hidden until H is pressed.
-- RayCastDemo provides a playable Wolfenstein-style 2.5D raycasting level with textured walls, animated enemy sprites, three weapons, hitscan combat, one-shot positional audio, and on-screen controls.
-- Completed pre-Phase 3 steps (no Toolkits/Framework dependency): (1) mouse input in the Silk input context, (2) RayDemo triangle-mesh + BVH rendering, (3) the VoxelEditor that saves a single-file text glTF 2.0 document (`.gltf`, non-binary, embedded buffer) and reloads it for further editing, and (4) demo polish with a shared on-screen HUD, live material colors, all three bounding volumes and Duke collision movement. The written glTF file is also imported through Assimp in the demo's headless self-test.
-- Planned: a full-stack 3D FPS level demo once all layers are complete, growing RayDemo into a Quake II-like game/engine demo with numbered levels and a level-select menu; later Toolkits/Framework features (ECS, Physics, Scenes, Assets) will migrate the demos' hand-rolled gameplay plumbing without redesigning their renderers.
-- Networking architecture prepared for later MMO support
+- [x] Engine architecture established (Infrastructure + Core layers)
+- [x] Infrastructure layer implemented and runtime-validated
+- [x] Core engine systems (Math, Rendering, Audio) implemented and runtime-validated
+- [x] Core Template validation complete (closed 2026-11-23)
+- [x] Pre-Toolkits common-layer steps: mouse input, RayDemo BVH meshes, VoxelEditor glTF round trip, shared HUD and Duke collision
+- [x] Playable demos: AudioDemo, RayDemo, RayCastDemo, VoxelEditor
+- [ ] Networking architecture prepared for later MMO support
+- [ ] Toolkits layer
+- [ ] Framework layer
+- [ ] Additional demos including a single-player FPS and a MMO FPS game
+- [ ] Full Template: Core Template reimplemented on Toolkits + Framework
 
 ---
 
